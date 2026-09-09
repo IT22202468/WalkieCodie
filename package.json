@@ -1,0 +1,20 @@
+{
+  "name": "walkie-codie",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Remote AI Coding Agent Control Plane",
+  "scripts": {
+    "build": "pnpm --filter \"./packages/*\" --filter \"./apps/backend\" run build",
+    "dev:backend": "pnpm --filter @walkie-codie/backend run dev",
+    "db:generate": "pnpm --filter @walkie-codie/db run generate",
+    "db:migrate": "pnpm --filter @walkie-codie/db run migrate",
+    "db:push": "pnpm --filter @walkie-codie/db run push",
+    "lint": "pnpm --filter \"./packages/*\" --filter \"./apps/backend\" run lint",
+    "typecheck": "pnpm --filter \"./packages/*\" --filter \"./apps/backend\" run typecheck"
+  },
+  "packageManager": "pnpm@10.12.1",
+  "devDependencies": {
+    "@types/node": "^22.13.9",
+    "typescript": "^5.8.2"
+  }
+}

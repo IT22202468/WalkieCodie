@@ -1,0 +1,96 @@
+# Node / pnpm
+node_modules/
+.pnpm-store/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+*.log
+dist/
+build/
+*.tsbuildinfo
+
+# Environment variables & secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# Drizzle
+drizzle/meta/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon
+._*
+
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+/build/
+
+# Android
+apps/mobile/android/.gradle/
+apps/mobile/android/local.properties
+apps/mobile/android/app/build/
+apps/mobile/android/app/intermediates/
+apps/mobile/android/app/outputs/
+apps/mobile/android/captures/
+apps/mobile/android/export.json
+apps/mobile/android/generated/
+apps/mobile/android/reports/
+apps/mobile/android/tmp/
+apps/mobile/android/build/
+apps/mobile/android/app/.cxx/
+apps/mobile/android/app/*.iml
+apps/mobile/android/*.iml
+
+# iOS
+apps/mobile/ios/Pods/
+apps/mobile/ios/.symlinks/
+apps/mobile/ios/Flutter/Flutter.framework
+apps/mobile/ios/Flutter/Flutter.podspec
+apps/mobile/ios/Flutter/Generated.xcconfig
+apps/mobile/ios/Flutter/app.flx
+apps/mobile/ios/Flutter/app.zip
+apps/mobile/ios/Flutter/flutter_assets/
+apps/mobile/ios/Flutter/App.framework
+apps/mobile/ios/ServiceDefinitions.json
+apps/mobile/ios/Runner/GeneratedPluginRegistrant.h
+apps/mobile/ios/Runner/GeneratedPluginRegistrant.m
+apps/mobile/ios/**/*.mode1v3
+apps/mobile/ios/**/*.mode2v3
+apps/mobile/ios/**/*.moved-aside
+apps/mobile/ios/**/*.pbxuser
+apps/mobile/ios/**/*.perspectivev3
+apps/mobile/ios/**/*sync/
+apps/mobile/ios/**/.sconsign.dblite
+apps/mobile/ios/**/.tags*
+apps/mobile/ios/**/DerivedData/
+apps/mobile/ios/**/Icon?
+apps/mobile/ios/**/Profiles/
+apps/mobile/ios/**/*.hmap
+apps/mobile/ios/**/*.xccheckout
+apps/mobile/ios/**/*.moved-aside
+
+# IDEs
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.sublime-workspace
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?

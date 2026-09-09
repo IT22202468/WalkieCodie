@@ -1,0 +1,115 @@
+import { pgTable, uuid, text, timestamp, bigint, jsonb } from 'drizzle-orm/pg-core';
+import { relations } from 'drizzle-orm';
+
+// Users table
+export const users = pgTable('users', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  githubUserId: bigint('github_user_id', { mode: 'bigint' }).unique().notNull(),
+  githubUsername: text('github_username').notNull(),
+  avatarUrl: text('avatar_url'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+// User credentials (encrypted tokens / PATs per provider)
+export const userCredentials = pgTable('user_credentials', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  provider: text('provider').notNull(), // 'github_copilot' | 'claude_routine'
+  encryptedSecret: text('encrypted_secret').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+// Repositories connected by users
+export const repos = pgTable('repos', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  githubRepoId: bigint('github_repo_id', { mode: 'bigint' }).unique().notNull(),
+  fullName: text('full_name').notNull(), // "owner/repo"
+  defaultBranch: text('default_branch').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+// Tasks delegated to AI agent providers
+export const tasks = pgTable('tasks', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  repoId: uuid('repo_id')
+    .notNull()
+    .references(() => repos.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  provider: text('provider').notNull(), // 'github_copilot' | 'claude_routine'
+  providerTaskId: text('provider_task_id').notNull(),
+  status: text('status').notNull(), // queued | in_progress | awaiting_review | completed | failed | timed_out | cancelled
+  prompt: text('prompt').notNull(),
+  prUrl: text('pr_url'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+// Events logged per task
+export const taskEvents = pgTable('task_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  taskId: uuid('task_id')
+    .notNull()
+    .references(() => tasks.id, { onDelete: 'cascade' }),
+  type: text('type').notNull(), // prompt_submitted | status_change | activity | followup | pr_opened | error
+  payload: jsonb('payload').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+// Table relations
+export const usersRelations = relations(users, ({ many }) => ({
+  credentials: many(userCredentials),
+  repos: many(repos),
+  tasks: many(tasks),
+}));
+
+export const userCredentialsRelations = relations(userCredentials, ({ one }) => ({
+  user: one(users, {
+    fields: [userCredentials.userId],
+    references: [users.id],
+  }),
+}));
+
+export const reposRelations = relations(repos, ({ one, many }) => ({
+  user: one(users, {
+    fields: [repos.userId],
+    references: [users.id],
+  }),
+  tasks: many(tasks),
+}));
+
+export const tasksRelations = relations(tasks, ({ one, many }) => ({
+  repo: one(repos, {
+    fields: [tasks.repoId],
+    references: [repos.id],
+  }),
+  user: one(users, {
+    fields: [tasks.userId],
+    references: [users.id],
+  }),
+  events: many(taskEvents),
+}));
+
+export const taskEventsRelations = relations(taskEvents, ({ one }) => ({
+  task: one(tasks, {
+    fields: [taskEvents.taskId],
+    references: [tasks.id],
+  }),
+}));
+
+export type UserRow = typeof users.$inferSelect;
+export type NewUserRow = typeof users.$inferInsert;
+export type UserCredentialRow = typeof userCredentials.$inferSelect;
+export type NewUserCredentialRow = typeof userCredentials.$inferInsert;
+export type RepoRow = typeof repos.$inferSelect;
+export type NewRepoRow = typeof repos.$inferInsert;
+export type TaskRow = typeof tasks.$inferSelect;
+export type NewTaskRow = typeof tasks.$inferInsert;
+export type TaskEventRow = typeof taskEvents.$inferSelect;
+export type NewTaskEventRow = typeof taskEvents.$inferInsert;
