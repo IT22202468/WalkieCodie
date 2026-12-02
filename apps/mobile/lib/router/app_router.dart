@@ -1,25 +1,67 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import '../screens/dashboard/dashboard_screen.dart';
+import '../providers/auth_provider.dart';
+import '../screens/auth/connect_copilot_screen.dart';
 import '../screens/auth/login_screen.dart';
+import '../screens/dashboard/dashboard_screen.dart';
+import '../screens/dashboard/repos_screen.dart';
+import '../screens/dashboard/usage_screen.dart';
 import '../screens/task/task_detail_screen.dart';
 
-final GoRouter appRouter = GoRouter(
-  initialLocation: '/',
-  routes: [
-    GoRoute(
-      path: '/',
-      builder: (context, state) => const DashboardScreen(),
-    ),
-    GoRoute(
-      path: '/login',
-      builder: (context, state) => const LoginScreen(),
-    ),
-    GoRoute(
-      path: '/task/:id',
-      builder: (context, state) {
-        final id = state.pathParameters['id'] ?? '';
-        return TaskDetailScreen(taskId: id);
-      },
-    ),
-  ],
-);
+final appRouterProvider = Provider<GoRouter>((ref) {
+  final refreshNotifier = ValueNotifier<int>(0);
+  ref.listen<AuthState>(authStateProvider, (_, _) {
+    refreshNotifier.value++;
+  });
+  ref.onDispose(refreshNotifier.dispose);
+
+  return GoRouter(
+    initialLocation: '/',
+    refreshListenable: refreshNotifier,
+    redirect: (context, state) {
+      final authState = ref.read(authStateProvider);
+      if (authState.status == AuthStatus.initial) {
+        return null;
+      }
+
+      final isLoggingIn = state.matchedLocation == '/login';
+      if (!authState.isAuthenticated && !isLoggingIn) {
+        return '/login';
+      }
+      if (authState.isAuthenticated && isLoggingIn) {
+        return '/';
+      }
+      return null;
+    },
+    routes: [
+      GoRoute(
+        path: '/',
+        builder: (context, state) => const DashboardScreen(),
+      ),
+      GoRoute(
+        path: '/login',
+        builder: (context, state) => const LoginScreen(),
+      ),
+      GoRoute(
+        path: '/repos',
+        builder: (context, state) => const ReposScreen(),
+      ),
+      GoRoute(
+        path: '/usage',
+        builder: (context, state) => const UsageScreen(),
+      ),
+      GoRoute(
+        path: '/connect-copilot',
+        builder: (context, state) => const ConnectCopilotScreen(),
+      ),
+      GoRoute(
+        path: '/task/:id',
+        builder: (context, state) {
+          final id = state.pathParameters['id'] ?? '';
+          return TaskDetailScreen(taskId: id);
+        },
+      ),
+    ],
+  );
+});

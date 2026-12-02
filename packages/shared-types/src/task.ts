@@ -31,6 +31,7 @@ export const TaskSchema = z.object({
   status: TaskStatusSchema,
   prompt: z.string(),
   prUrl: z.string().nullable().optional(),
+  repoFullName: z.string().optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });
@@ -54,9 +55,32 @@ export const CreateTaskInputSchema = z.object({
 export type CreateTaskInput = z.infer<typeof CreateTaskInputSchema>;
 
 export const FollowupTaskInputSchema = z.object({
-  prompt: z.string().min(1, 'Follow-up prompt cannot be empty'),
+  prompt: z.string().trim().min(1, 'Follow-up prompt cannot be empty'),
 });
 export type FollowupTaskInput = z.infer<typeof FollowupTaskInputSchema>;
+
+export const MergeMethodSchema = z.enum(['merge', 'squash', 'rebase']);
+export type MergeMethod = z.infer<typeof MergeMethodSchema>;
+
+export const ApproveTaskInputSchema = z.object({
+  mergeMethod: MergeMethodSchema.default('squash'),
+  commitTitle: z.string().trim().min(1).optional(),
+});
+export type ApproveTaskInput = z.infer<typeof ApproveTaskInputSchema>;
+
+export const TaskStreamMessageSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('snapshot'),
+    task: TaskSchema,
+    events: z.array(TaskEventSchema),
+  }),
+  z.object({
+    type: z.literal('task_update'),
+    task: TaskSchema,
+    newEvents: z.array(TaskEventSchema),
+  }),
+]);
+export type TaskStreamMessage = z.infer<typeof TaskStreamMessageSchema>;
 
 export const TaskStatusResponseSchema = z.object({
   status: TaskStatusSchema,
@@ -64,3 +88,30 @@ export const TaskStatusResponseSchema = z.object({
   activityLog: z.array(TaskActivityEventSchema).optional(),
 });
 export type TaskStatusResponse = z.infer<typeof TaskStatusResponseSchema>;
+
+export const PrDiffFileSchema = z.object({
+  filename: z.string(),
+  status: z.string(),
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+  changes: z.number().int().nonnegative(),
+  patch: z.string().nullable().optional(),
+  previousFilename: z.string().nullable().optional(),
+});
+export type PrDiffFile = z.infer<typeof PrDiffFileSchema>;
+
+export const TaskDiffResponseSchema = z.object({
+  taskId: z.string().uuid(),
+  prNumber: z.number().int().positive(),
+  prTitle: z.string(),
+  prState: z.string(),
+  merged: z.boolean(),
+  prUrl: z.string().url(),
+  headRef: z.string(),
+  baseRef: z.string(),
+  totalAdditions: z.number().int().nonnegative(),
+  totalDeletions: z.number().int().nonnegative(),
+  changedFiles: z.number().int().nonnegative(),
+  files: z.array(PrDiffFileSchema),
+});
+export type TaskDiffResponse = z.infer<typeof TaskDiffResponseSchema>;

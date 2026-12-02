@@ -1,5 +1,14 @@
 import { defineConfig } from 'drizzle-kit';
-import 'dotenv/config';
+import { config } from 'dotenv';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+const rootEnvPath = resolve(process.cwd(), '../../.env');
+if (existsSync(rootEnvPath)) {
+  config({ path: rootEnvPath });
+} else {
+  config();
+}
 
 export default defineConfig({
   schema: './src/schema.ts',

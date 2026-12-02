@@ -7,6 +7,7 @@ export const users = pgTable('users', {
   githubUserId: bigint('github_user_id', { mode: 'bigint' }).unique().notNull(),
   githubUsername: text('github_username').notNull(),
   avatarUrl: text('avatar_url'),
+  encryptedGithubToken: text('encrypted_github_token'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -62,11 +63,24 @@ export const taskEvents = pgTable('task_events', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
+// Registered mobile push notification tokens (FCM/APNs)
+export const devicePushTokens = pgTable('device_push_tokens', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  token: text('token').unique().notNull(),
+  platform: text('platform').notNull(), // 'ios' | 'android'
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
 // Table relations
 export const usersRelations = relations(users, ({ many }) => ({
   credentials: many(userCredentials),
   repos: many(repos),
   tasks: many(tasks),
+  deviceTokens: many(devicePushTokens),
 }));
 
 export const userCredentialsRelations = relations(userCredentials, ({ one }) => ({
@@ -103,6 +117,13 @@ export const taskEventsRelations = relations(taskEvents, ({ one }) => ({
   }),
 }));
 
+export const devicePushTokensRelations = relations(devicePushTokens, ({ one }) => ({
+  user: one(users, {
+    fields: [devicePushTokens.userId],
+    references: [users.id],
+  }),
+}));
+
 export type UserRow = typeof users.$inferSelect;
 export type NewUserRow = typeof users.$inferInsert;
 export type UserCredentialRow = typeof userCredentials.$inferSelect;
@@ -113,3 +134,5 @@ export type TaskRow = typeof tasks.$inferSelect;
 export type NewTaskRow = typeof tasks.$inferInsert;
 export type TaskEventRow = typeof taskEvents.$inferSelect;
 export type NewTaskEventRow = typeof taskEvents.$inferInsert;
+export type DevicePushTokenRow = typeof devicePushTokens.$inferSelect;
+export type NewDevicePushTokenRow = typeof devicePushTokens.$inferInsert;

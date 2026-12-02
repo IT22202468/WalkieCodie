@@ -1,16 +1,19 @@
 import 'package:flutter/material.dart';
-import 'router/app_router.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/constants/app_constants.dart';
+import 'router/app_router.dart';
 
-class WalkieCodieApp extends StatelessWidget {
+class WalkieCodieApp extends ConsumerWidget {
   const WalkieCodieApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final router = ref.watch(appRouterProvider);
+
     return MaterialApp.router(
       title: AppConstants.appName,
       debugShowCheckedModeBanner: false,
-      routerConfig: appRouter,
+      routerConfig: router,
       themeMode: ThemeMode.system,
       theme: ThemeData(
         useMaterial3: true,

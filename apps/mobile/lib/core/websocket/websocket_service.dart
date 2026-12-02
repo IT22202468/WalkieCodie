@@ -5,18 +5,28 @@ import '../constants/app_constants.dart';
 class WebSocketService {
   WebSocketChannel? _channel;
 
-  Stream<dynamic> connectToTaskStream(String taskId, {String? token}) {
+  Stream<Map<String, dynamic>> connectToTaskStream(String taskId, {String? token}) {
+    disconnect();
+
     final uri = Uri.parse('${AppConstants.wsBaseUrl}/tasks/$taskId/stream').replace(
-      queryParameters: token != null ? {'token': token} : null,
+      queryParameters: token != null && token.isNotEmpty ? {'token': token} : null,
     );
 
     _channel = WebSocketChannel.connect(uri);
-    return _channel!.stream.map((event) {
-      if (event is String) {
-        return jsonDecode(event);
-      }
-      return event;
-    });
+    return _channel!.stream
+        .map((event) {
+          if (event is String) {
+            final decoded = jsonDecode(event);
+            if (decoded is Map<String, dynamic>) {
+              return decoded;
+            }
+          } else if (event is Map<String, dynamic>) {
+            return event;
+          }
+          return null;
+        })
+        .where((event) => event != null)
+        .cast<Map<String, dynamic>>();
   }
 
   void disconnect() {

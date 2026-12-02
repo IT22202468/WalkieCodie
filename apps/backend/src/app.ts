@@ -1,11 +1,56 @@
 import fastify, { FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import sensible from '@fastify/sensible';
-import type { HealthCheckResponse } from '@walkie-codie/shared-types';
+import websocket from '@fastify/websocket';
+import { createDbClient } from '@walkie-codie/db';
+import { getProvider, type AgentTaskProvider } from '@walkie-codie/providers';
+import type { HealthCheckResponse, ProviderId } from '@walkie-codie/shared-types';
+import { env } from './config/env.js';
+import { createAuthPreHandler } from './middleware/auth.js';
+import { registerAuthRoutes } from './routes/auth.routes.js';
+import {
+  registerCredentialsRoutes,
+  type CredentialValidator,
+} from './routes/credentials.routes.js';
+import { registerDevicesRoutes } from './routes/devices.routes.js';
+import { registerReposRoutes } from './routes/repos.routes.js';
+import { registerTasksRoutes } from './routes/tasks.routes.js';
+import { registerUsageRoutes } from './routes/usage.routes.js';
+import { DrizzleDataStore, type DataStore } from './services/data-store.js';
+import {
+  OctokitGitHubService,
+  type GitHubService,
+} from './services/github-oauth.service.js';
+import {
+  FirebasePushSender,
+  PushNotificationService,
+  type PushSender,
+} from './services/push.service.js';
+import { TaskPoller } from './services/task-poller.service.js';
+import { TaskStreamHub } from './services/task-stream.service.js';
 
-export async function buildApp(): Promise<FastifyInstance> {
+export interface BuildAppOptions {
+  store?: DataStore;
+  githubService?: GitHubService;
+  getProvider?: (id: ProviderId) => AgentTaskProvider;
+  validateCredential?: CredentialValidator;
+  pushSender?: PushSender;
+  enablePoller?: boolean;
+  pollerIntervalMs?: number;
+  config?: {
+    databaseUrl?: string;
+    jwtSecret?: string;
+    credentialEncryptionKey?: string;
+    githubClientId?: string;
+    githubClientSecret?: string;
+    githubCallbackUrl?: string;
+    firebaseServiceAccountKey?: string;
+  };
+}
+
+export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
   const app = fastify({
-    logger: true,
+    logger: env.NODE_ENV !== 'test',
   });
 
   await app.register(cors, {
@@ -13,6 +58,40 @@ export async function buildApp(): Promise<FastifyInstance> {
   });
 
   await app.register(sensible);
+  await app.register(websocket);
+
+  const jwtSecret = options.config?.jwtSecret ?? env.JWT_SECRET;
+  const credentialEncryptionKey =
+    options.config?.credentialEncryptionKey ?? env.CREDENTIAL_ENCRYPTION_KEY;
+  const githubClientId = options.config?.githubClientId ?? env.GITHUB_OAUTH_CLIENT_ID;
+  const githubClientSecret =
+    options.config?.githubClientSecret ?? env.GITHUB_OAUTH_CLIENT_SECRET;
+  const githubCallbackUrl =
+    options.config?.githubCallbackUrl ?? env.GITHUB_OAUTH_CALLBACK_URL;
+  const firebaseServiceAccountKey =
+    options.config?.firebaseServiceAccountKey ?? env.FIREBASE_SERVICE_ACCOUNT_KEY;
+
+  const store =
+    options.store ??
+    new DrizzleDataStore(createDbClient(options.config?.databaseUrl ?? env.DATABASE_URL));
+  const githubService = options.githubService ?? new OctokitGitHubService();
+  const resolveProvider = options.getProvider ?? getProvider;
+  const authenticate = createAuthPreHandler(jwtSecret);
+
+  const pushSender =
+    options.pushSender ?? new FirebasePushSender(firebaseServiceAccountKey, app.log);
+  const pushService = new PushNotificationService(store, pushSender, app.log);
+
+  const streamHub = new TaskStreamHub();
+  const poller = new TaskPoller({
+    store,
+    getProvider: resolveProvider,
+    credentialEncryptionKey,
+    streamHub,
+    pushService,
+    intervalMs: options.pollerIntervalMs ?? 15_000,
+    logger: app.log,
+  });
 
   // Health check endpoint
   app.get('/health', async (): Promise<HealthCheckResponse> => {
@@ -21,6 +100,67 @@ export async function buildApp(): Promise<FastifyInstance> {
       timestamp: new Date().toISOString(),
       service: 'walkie-codie-backend',
     };
+  });
+
+  await registerAuthRoutes(app, {
+    store,
+    githubService,
+    authenticate,
+    config: {
+      githubClientId,
+      githubClientSecret,
+      githubCallbackUrl,
+      jwtSecret,
+      credentialEncryptionKey,
+    },
+  });
+
+  await registerReposRoutes(app, {
+    store,
+    githubService,
+    authenticate,
+    credentialEncryptionKey,
+  });
+
+  await registerCredentialsRoutes(app, {
+    store,
+    authenticate,
+    credentialEncryptionKey,
+    validateCredential: options.validateCredential,
+  });
+
+  await registerTasksRoutes(app, {
+    store,
+    githubService,
+    getProvider: resolveProvider,
+    poller,
+    streamHub,
+    pushService,
+    authenticate,
+    jwtSecret,
+    credentialEncryptionKey,
+  });
+
+  await registerDevicesRoutes(app, {
+    store,
+    authenticate,
+  });
+
+  await registerUsageRoutes(app, {
+    store,
+    githubService,
+    authenticate,
+    credentialEncryptionKey,
+  });
+
+  const shouldEnablePoller = options.enablePoller ?? env.NODE_ENV !== 'test';
+  if (shouldEnablePoller) {
+    poller.start();
+  }
+
+  app.addHook('onClose', async () => {
+    poller.stop();
+    streamHub.closeAll();
   });
 
   return app;

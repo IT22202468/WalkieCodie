@@ -9,17 +9,21 @@
     "build": "tsc",
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
+    "test": "NODE_ENV=test tsx src/test/health.test.ts && NODE_ENV=test tsx src/test/phase1.test.ts && NODE_ENV=test tsx src/test/phase2.test.ts && NODE_ENV=test tsx src/test/phase3.test.ts && NODE_ENV=test tsx src/test/phase4.test.ts && NODE_ENV=test tsx src/test/phase5.test.ts && NODE_ENV=test tsx src/test/phase6.test.ts && NODE_ENV=test tsx src/test/phase7.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.2",
     "@fastify/sensible": "^6.0.3",
     "@fastify/websocket": "^11.0.2",
+    "@octokit/rest": "^22.0.1",
     "@walkie-codie/db": "workspace:*",
     "@walkie-codie/providers": "workspace:*",
     "@walkie-codie/shared-types": "workspace:*",
     "dotenv": "^16.4.7",
     "fastify": "^5.2.1",
+    "firebase-admin": "^14.5.1",
+    "jose": "^6.2.19",
     "zod": "^3.24.2"
   },
   "devDependencies": {

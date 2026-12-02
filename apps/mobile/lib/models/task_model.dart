@@ -57,6 +57,7 @@ class TaskModel {
   final TaskStatus status;
   final String prompt;
   final String? prUrl;
+  final String? repoFullName;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -69,6 +70,7 @@ class TaskModel {
     required this.status,
     required this.prompt,
     this.prUrl,
+    this.repoFullName,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -83,6 +85,7 @@ class TaskModel {
       status: TaskStatus.fromString(json['status'] as String),
       prompt: json['prompt'] as String,
       prUrl: json['prUrl'] as String?,
+      repoFullName: json['repoFullName'] as String?,
       createdAt: DateTime.parse(json['createdAt'] as String),
       updatedAt: DateTime.parse(json['updatedAt'] as String),
     );
@@ -98,6 +101,7 @@ class TaskModel {
       'status': status.toSerializedString(),
       'prompt': prompt,
       'prUrl': prUrl,
+      if (repoFullName != null) 'repoFullName': repoFullName,
       'createdAt': createdAt.toIso8601String(),
       'updatedAt': updatedAt.toIso8601String(),
     };

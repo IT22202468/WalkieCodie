@@ -1,0 +1,534 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerHookHandler } from 'fastify';
+import { z } from 'zod';
+import type { AgentTaskProvider } from '@walkie-codie/providers';
+import {
+  ApproveTaskInputSchema,
+  CreateTaskInputSchema,
+  FollowupTaskInputSchema,
+  type ProviderId,
+  type TaskDiffResponse,
+  type TaskStatus,
+} from '@walkie-codie/shared-types';
+import type { DataStore, TaskDetailRecord } from '../services/data-store.js';
+import type { GitHubService } from '../services/github-oauth.service.js';
+import { verifySessionToken } from '../services/jwt.service.js';
+import type { PushNotificationService } from '../services/push.service.js';
+import type { TaskPoller } from '../services/task-poller.service.js';
+import type { TaskStreamHub } from '../services/task-stream.service.js';
+import { decryptSecret } from '../utils/crypto.js';
+import { parsePullRequestUrl } from '../utils/github-pr.js';
+
+export interface TasksRoutesDeps {
+  store: DataStore;
+  githubService: GitHubService;
+  getProvider: (id: ProviderId) => AgentTaskProvider;
+  poller: TaskPoller;
+  streamHub: TaskStreamHub;
+  pushService?: PushNotificationService;
+  authenticate: preHandlerHookHandler;
+  jwtSecret: string;
+  credentialEncryptionKey: string;
+}
+
+const UuidParamSchema = z.object({
+  id: z.string().uuid('Invalid task id'),
+});
+
+const TERMINAL_STATUSES: ReadonlySet<TaskStatus> = new Set([
+  'completed',
+  'failed',
+  'timed_out',
+  'cancelled',
+]);
+
+async function loadOwnedTask(
+  request: FastifyRequest<{ Params: { id: string } }>,
+  reply: FastifyReply,
+  store: DataStore
+): Promise<{ userId: string; detail: TaskDetailRecord } | null> {
+  const userId = request.authUser?.userId;
+  if (!userId) {
+    reply.unauthorized();
+    return null;
+  }
+
+  const paramsResult = UuidParamSchema.safeParse(request.params);
+  if (!paramsResult.success) {
+    reply.badRequest('Invalid task ID format');
+    return null;
+  }
+
+  const detail = await store.findTaskDetailForUser(paramsResult.data.id, userId);
+  if (!detail) {
+    reply.notFound('Task not found');
+    return null;
+  }
+
+  return { userId, detail };
+}
+
+async function resolveGitHubToken(
+  store: DataStore,
+  userId: string,
+  provider: ProviderId,
+  encryptionKey: string
+): Promise<string | null> {
+  const encryptedGithubToken = await store.getEncryptedGithubToken(userId);
+  const encryptedProviderToken = await store.getEncryptedUserCredential(userId, provider);
+  const encrypted = encryptedGithubToken ?? encryptedProviderToken;
+  return encrypted ? decryptSecret(encrypted, encryptionKey) : null;
+}
+
+export async function registerTasksRoutes(
+  app: FastifyInstance,
+  deps: TasksRoutesDeps
+): Promise<void> {
+  app.get('/tasks', { preHandler: deps.authenticate }, async (request, reply) => {
+    const userId = request.authUser?.userId;
+    if (!userId) {
+      return reply.unauthorized();
+    }
+
+    const list = await deps.store.listUserTasks(userId);
+    return { tasks: list };
+  });
+
+  app.get<{ Params: { id: string } }>(
+    '/tasks/:id',
+    { preHandler: deps.authenticate },
+    async (request, reply) => {
+      const userId = request.authUser?.userId;
+      if (!userId) {
+        return reply.unauthorized();
+      }
+
+      const paramsResult = UuidParamSchema.safeParse(request.params);
+      if (!paramsResult.success) {
+        return reply.badRequest('Invalid task ID format');
+      }
+
+      const detail = await deps.store.findTaskDetailForUser(
+        paramsResult.data.id,
+        userId
+      );
+      if (!detail) {
+        return reply.notFound('Task not found');
+      }
+
+      return detail;
+    }
+  );
+
+  app.post('/tasks', { preHandler: deps.authenticate }, async (request, reply) => {
+    const userId = request.authUser?.userId;
+    if (!userId) {
+      return reply.unauthorized();
+    }
+
+    const parsed = CreateTaskInputSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.badRequest(parsed.error.issues[0]?.message ?? 'Invalid task payload');
+    }
+
+    const { repoId, prompt, provider: providerId, baseBranch } = parsed.data;
+
+    const repo = await deps.store.findRepoByIdForUser(repoId, userId);
+    if (!repo) {
+      return reply.notFound('Repository not found or not connected to your account');
+    }
+
+    const encryptedSecret = await deps.store.getEncryptedUserCredential(
+      userId,
+      providerId
+    );
+    if (!encryptedSecret) {
+      return reply.badRequest(
+        `No credentials configured for ${providerId}. Connect your PAT/API key first.`
+      );
+    }
+
+    let providerTaskId: string;
+    const resolvedBranch = baseBranch?.trim() || repo.defaultBranch;
+
+    try {
+      const token = decryptSecret(encryptedSecret, deps.credentialEncryptionKey);
+      const provider = deps.getProvider(providerId);
+      const created = await provider.createTask({
+        repoFullName: repo.fullName,
+        baseBranch: resolvedBranch,
+        prompt,
+        userCredentials: {
+          provider: providerId,
+          token,
+        },
+      });
+      providerTaskId = created.providerTaskId;
+    } catch (err) {
+      request.log.error(err, 'Failed to create task on provider');
+      const message =
+        err instanceof Error ? err.message : 'Failed to create task with provider';
+      return reply.badGateway(message);
+    }
+
+    const saved = await deps.store.createTaskWithEvent({
+      repoId: repo.id,
+      userId,
+      provider: providerId,
+      providerTaskId,
+      status: 'queued',
+      prompt,
+      baseBranch: resolvedBranch,
+      repoFullName: repo.fullName,
+    });
+
+    return reply.code(201).send(saved);
+  });
+
+  app.post<{ Params: { id: string } }>(
+    '/tasks/:id/sync',
+    { preHandler: deps.authenticate },
+    async (request, reply) => {
+      const userId = request.authUser?.userId;
+      if (!userId) {
+        return reply.unauthorized();
+      }
+
+      const paramsResult = UuidParamSchema.safeParse(request.params);
+      if (!paramsResult.success) {
+        return reply.badRequest('Invalid task ID format');
+      }
+
+      const existing = await deps.store.findTaskDetailForUser(
+        paramsResult.data.id,
+        userId
+      );
+      if (!existing) {
+        return reply.notFound('Task not found');
+      }
+
+      await deps.poller.pollTask(existing.task);
+      const updated = await deps.store.findTaskDetailForUser(
+        paramsResult.data.id,
+        userId
+      );
+      return updated;
+    }
+  );
+
+  app.get<{ Params: { id: string } }>(
+    '/tasks/:id/diff',
+    { preHandler: deps.authenticate },
+    async (request, reply): Promise<TaskDiffResponse | unknown> => {
+      const ctx = await loadOwnedTask(request, reply, deps.store);
+      if (!ctx) return;
+
+      const { userId, detail } = ctx;
+      const prUrl = detail.task.prUrl;
+      if (!prUrl) {
+        return reply.badRequest('No pull request is associated with this task yet');
+      }
+
+      const parsedPr = parsePullRequestUrl(prUrl);
+      if (!parsedPr) {
+        return reply.badRequest('Task PR URL is not a valid GitHub pull request link');
+      }
+
+      const githubToken = await resolveGitHubToken(
+        deps.store,
+        userId,
+        detail.task.provider,
+        deps.credentialEncryptionKey
+      );
+      if (!githubToken) {
+        return reply.unauthorized('GitHub access token missing; please sign in again');
+      }
+
+      try {
+        const diff = await deps.githubService.getPullRequestDiff(
+          githubToken,
+          parsedPr.owner,
+          parsedPr.repo,
+          parsedPr.pullNumber
+        );
+
+        return {
+          taskId: detail.task.id,
+          ...diff,
+        };
+      } catch (err) {
+        request.log.error(err, 'Failed to fetch PR diff from GitHub');
+        const message =
+          err instanceof Error ? err.message : 'Failed to fetch PR diff from GitHub';
+        return reply.badGateway(message);
+      }
+    }
+  );
+
+  app.post<{ Params: { id: string } }>(
+    '/tasks/:id/followup',
+    { preHandler: deps.authenticate },
+    async (request, reply) => {
+      const ctx = await loadOwnedTask(request, reply, deps.store);
+      if (!ctx) return;
+
+      const { userId, detail } = ctx;
+      if (TERMINAL_STATUSES.has(detail.task.status)) {
+        return reply.badRequest(`Cannot send follow-up for a ${detail.task.status} task`);
+      }
+
+      const parsed = FollowupTaskInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.badRequest(
+          parsed.error.issues[0]?.message ?? 'Follow-up prompt cannot be empty'
+        );
+      }
+
+      const encryptedProviderToken = await deps.store.getEncryptedUserCredential(
+        userId,
+        detail.task.provider
+      );
+      if (!encryptedProviderToken) {
+        return reply.badRequest(
+          `No credentials configured for ${detail.task.provider}. Connect your PAT/API key first.`
+        );
+      }
+
+      const token = decryptSecret(encryptedProviderToken, deps.credentialEncryptionKey);
+      const provider = deps.getProvider(detail.task.provider);
+
+      try {
+        await provider.sendFollowup(detail.task.providerTaskId, parsed.data.prompt, {
+          provider: detail.task.provider,
+          token,
+        });
+      } catch (err) {
+        request.log.error(err, 'Failed to send task follow-up');
+        const message =
+          err instanceof Error ? err.message : 'Failed to send follow-up to provider';
+        return reply.badGateway(message);
+      }
+
+      const updated = await deps.store.applyTaskAction({
+        taskId: detail.task.id,
+        userId,
+        status: 'in_progress',
+        prompt: parsed.data.prompt,
+        eventType: 'followup',
+        eventPayload: {
+          prompt: parsed.data.prompt,
+          prUrl: detail.task.prUrl,
+        },
+      });
+
+      if (updated) {
+        deps.streamHub.publishTaskUpdate(updated.task, updated.events.slice(-1));
+      }
+
+      return updated;
+    }
+  );
+
+  app.post<{ Params: { id: string } }>(
+    '/tasks/:id/approve',
+    { preHandler: deps.authenticate },
+    async (request, reply) => {
+      const ctx = await loadOwnedTask(request, reply, deps.store);
+      if (!ctx) return;
+
+      const { userId, detail } = ctx;
+      if (TERMINAL_STATUSES.has(detail.task.status)) {
+        return reply.badRequest(`Task is already ${detail.task.status}`);
+      }
+
+      const parsedBody = ApproveTaskInputSchema.safeParse(request.body ?? {});
+      if (!parsedBody.success) {
+        return reply.badRequest(
+          parsedBody.error.issues[0]?.message ?? 'Invalid approval payload'
+        );
+      }
+
+      let mergeResult: { merged: boolean; sha?: string; message: string } | null = null;
+      if (detail.task.prUrl) {
+        const parsedPr = parsePullRequestUrl(detail.task.prUrl);
+        if (!parsedPr) {
+          return reply.badRequest('Task PR URL is not a valid GitHub pull request link');
+        }
+
+        const githubToken = await resolveGitHubToken(
+          deps.store,
+          userId,
+          detail.task.provider,
+          deps.credentialEncryptionKey
+        );
+        if (!githubToken) {
+          return reply.unauthorized('GitHub access token missing; please sign in again');
+        }
+
+        try {
+          mergeResult = await deps.githubService.mergePullRequest(
+            githubToken,
+            parsedPr.owner,
+            parsedPr.repo,
+            parsedPr.pullNumber,
+            {
+              mergeMethod: parsedBody.data.mergeMethod,
+              commitTitle: parsedBody.data.commitTitle,
+            }
+          );
+          if (!mergeResult.merged) {
+            return reply.conflict(mergeResult.message || 'Pull request could not be merged');
+          }
+        } catch (err) {
+          request.log.error(err, 'Failed to merge PR on GitHub');
+          const status = (err as { status?: number })?.status;
+          const message =
+            err instanceof Error ? err.message : 'Failed to merge pull request';
+          if (status === 405 || status === 409) {
+            return reply.conflict(message);
+          }
+          return reply.badGateway(message);
+        }
+      }
+
+      const updated = await deps.store.applyTaskAction({
+        taskId: detail.task.id,
+        userId,
+        status: 'completed',
+        eventType: 'status_change',
+        eventPayload: {
+          from: detail.task.status,
+          to: 'completed',
+          action: 'approved',
+          prUrl: detail.task.prUrl,
+          merged: Boolean(mergeResult?.merged),
+          ...(mergeResult?.sha ? { mergeSha: mergeResult.sha } : {}),
+        },
+      });
+
+      if (updated) {
+        deps.streamHub.publishTaskUpdate(updated.task, updated.events.slice(-1));
+        await deps.pushService?.notifyTaskStateChange(updated.task, 'completed');
+      }
+
+      return updated;
+    }
+  );
+
+  app.post<{ Params: { id: string } }>(
+    '/tasks/:id/cancel',
+    { preHandler: deps.authenticate },
+    async (request, reply) => {
+      const ctx = await loadOwnedTask(request, reply, deps.store);
+      if (!ctx) return;
+
+      const { userId, detail } = ctx;
+      if (TERMINAL_STATUSES.has(detail.task.status)) {
+        return reply.badRequest(`Task is already ${detail.task.status}`);
+      }
+
+      let remoteCancelled = false;
+      let warning: string | undefined;
+
+      const encryptedProviderToken = await deps.store.getEncryptedUserCredential(
+        userId,
+        detail.task.provider
+      );
+
+      if (encryptedProviderToken) {
+        const token = decryptSecret(encryptedProviderToken, deps.credentialEncryptionKey);
+        const provider = deps.getProvider(detail.task.provider);
+        try {
+          await provider.cancelTask(detail.task.providerTaskId, {
+            provider: detail.task.provider,
+            token,
+          });
+          remoteCancelled = true;
+        } catch (err) {
+          warning =
+            err instanceof Error
+              ? err.message
+              : 'Provider could not cancel the remote task automatically';
+        }
+      }
+
+      const updated = await deps.store.applyTaskAction({
+        taskId: detail.task.id,
+        userId,
+        status: 'cancelled',
+        eventType: 'status_change',
+        eventPayload: {
+          from: detail.task.status,
+          to: 'cancelled',
+          action: 'cancelled',
+          remoteCancelled,
+          ...(warning ? { note: warning } : {}),
+        },
+      });
+
+      if (updated) {
+        deps.streamHub.publishTaskUpdate(updated.task, updated.events.slice(-1));
+      }
+
+      return {
+        ...updated,
+        ...(warning ? { warning } : {}),
+      };
+    }
+  );
+
+  app.get<{
+    Params: { id: string };
+    Querystring: { token?: string };
+  }>(
+    '/tasks/:id/stream',
+    { websocket: true },
+    async (socket, request) => {
+      const authHeader = request.headers.authorization;
+      const bearerToken =
+        authHeader && authHeader.startsWith('Bearer ')
+          ? authHeader.slice('Bearer '.length).trim()
+          : undefined;
+      const token = bearerToken || request.query.token;
+
+      if (!token) {
+        socket.close(1008, 'Missing session token');
+        return;
+      }
+
+      let userId: string;
+      try {
+        const session = await verifySessionToken(token, deps.jwtSecret);
+        userId = session.userId;
+      } catch {
+        socket.close(1008, 'Invalid or expired session token');
+        return;
+      }
+
+      const paramsResult = UuidParamSchema.safeParse(request.params);
+      if (!paramsResult.success) {
+        socket.close(1008, 'Invalid task ID format');
+        return;
+      }
+
+      const detail = await deps.store.findTaskDetailForUser(
+        paramsResult.data.id,
+        userId
+      );
+      if (!detail) {
+        socket.close(1008, 'Task not found');
+        return;
+      }
+
+      deps.streamHub.subscribe(detail.task.id, socket);
+      deps.streamHub.sendSnapshot(socket, detail.task, detail.events);
+
+      socket.on('close', () => {
+        deps.streamHub.unsubscribe(detail.task.id, socket);
+      });
+
+      socket.on('error', () => {
+        deps.streamHub.unsubscribe(detail.task.id, socket);
+      });
+    }
+  );
+}

@@ -1,5 +1,16 @@
-import 'dotenv/config';
+import { config } from 'dotenv';
+import { existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const rootEnvPath = resolve(__dirname, '../../../../.env');
+if (existsSync(rootEnvPath)) {
+  config({ path: rootEnvPath });
+} else {
+  config();
+}
 
 const envSchema = z.object({
   PORT: z.coerce.number().default(3000),
@@ -12,6 +23,10 @@ const envSchema = z.object({
   CREDENTIAL_ENCRYPTION_KEY: z.string().default('12345678901234567890123456789012'), // 32 chars for AES-256
   GITHUB_OAUTH_CLIENT_ID: z.string().optional(),
   GITHUB_OAUTH_CLIENT_SECRET: z.string().optional(),
+  GITHUB_OAUTH_CALLBACK_URL: z
+    .string()
+    .url()
+    .default('http://localhost:3000/auth/github/callback'),
   REDIS_URL: z.string().optional(),
   FIREBASE_SERVICE_ACCOUNT_KEY: z.string().optional(),
 });

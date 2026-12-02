@@ -1,0 +1,313 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import '../../models/github_repo_model.dart';
+import '../../providers/api_provider.dart';
+import '../../providers/repos_provider.dart';
+
+class ReposScreen extends ConsumerStatefulWidget {
+  const ReposScreen({super.key});
+
+  @override
+  ConsumerState<ReposScreen> createState() => _ReposScreenState();
+}
+
+class _ReposScreenState extends ConsumerState<ReposScreen> {
+  final TextEditingController _searchController = TextEditingController();
+  Timer? _debounce;
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _onSearchChanged(String value) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 300), () {
+      if (mounted) {
+        ref.read(repoSearchQueryProvider.notifier).setQuery(value);
+      }
+    });
+  }
+
+  Future<void> _openBranchPicker(GitHubRepoSummaryModel repo) async {
+    final selectedBranch = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (context) => _BranchPickerSheet(repo: repo),
+    );
+
+    if (selectedBranch == null || !mounted) {
+      return;
+    }
+
+    try {
+      final client = ref.read(apiClientProvider);
+      final connected = await client.connectRepo(
+        githubRepoId: repo.githubRepoId,
+        fullName: repo.fullName,
+        defaultBranch: selectedBranch,
+      );
+      ref.read(selectedRepoProvider.notifier).select(connected);
+      ref.invalidate(connectedReposProvider);
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Connected ${connected.fullName} ($selectedBranch)'),
+          ),
+        );
+        context.pop();
+      }
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to connect repo: $err')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reposAsync = ref.watch(githubReposProvider);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Select Repository'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Refresh Repositories',
+            onPressed: () => ref.invalidate(githubReposProvider),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: TextField(
+              controller: _searchController,
+              onChanged: _onSearchChanged,
+              decoration: InputDecoration(
+                hintText: 'Search GitHub repositories...',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: _searchController.text.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear),
+                        onPressed: () {
+                          _searchController.clear();
+                          ref.read(repoSearchQueryProvider.notifier).setQuery('');
+                        },
+                      )
+                    : null,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: reposAsync.when(
+              data: (repos) {
+                if (repos.isEmpty) {
+                  return const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(24.0),
+                      child: Text(
+                        'No repositories matched your search.',
+                        style: TextStyle(color: Colors.grey),
+                      ),
+                    ),
+                  );
+                }
+                return RefreshIndicator(
+                  onRefresh: () async {
+                    ref.invalidate(githubReposProvider);
+                    await ref.read(githubReposProvider.future);
+                  },
+                  child: ListView.separated(
+                    itemCount: repos.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (context, index) {
+                      final repo = repos[index];
+                      return ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: repo.isPrivate
+                              ? Colors.amber.withValues(alpha: 0.15)
+                              : Colors.blue.withValues(alpha: 0.15),
+                          child: Icon(
+                            repo.isPrivate ? Icons.lock_outline : Icons.public,
+                            color: repo.isPrivate ? Colors.amber[800] : Colors.blueAccent,
+                            size: 20,
+                          ),
+                        ),
+                        title: Text(
+                          repo.fullName,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (repo.description != null && repo.description!.isNotEmpty)
+                              Text(
+                                repo.description!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            const SizedBox(height: 4),
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.call_split,
+                                  size: 14,
+                                  color: Colors.grey[600],
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  repo.defaultBranch,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.grey[600],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _openBranchPicker(repo),
+                      );
+                    },
+                  ),
+                );
+              },
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (err, _) => Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24.0),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.cloud_off, size: 48, color: Colors.orange),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Could not load repositories:\n$err',
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 12),
+                      ElevatedButton(
+                        onPressed: () => ref.invalidate(githubReposProvider),
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BranchPickerSheet extends ConsumerStatefulWidget {
+  final GitHubRepoSummaryModel repo;
+
+  const _BranchPickerSheet({required this.repo});
+
+  @override
+  ConsumerState<_BranchPickerSheet> createState() => _BranchPickerSheetState();
+}
+
+class _BranchPickerSheetState extends ConsumerState<_BranchPickerSheet> {
+  late Future<List<GitHubBranchModel>> _branchesFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _branchesFuture = ref
+        .read(apiClientProvider)
+        .getRepoBranches(widget.repo.owner, widget.repo.name);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Choose Base Branch',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              widget.repo.fullName,
+              style: const TextStyle(color: Colors.grey),
+            ),
+            const SizedBox(height: 12),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 320),
+              child: FutureBuilder<List<GitHubBranchModel>>(
+                future: _branchesFuture,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const SizedBox(
+                      height: 120,
+                      child: Center(child: CircularProgressIndicator()),
+                    );
+                  }
+                  if (snapshot.hasError) {
+                    return ListTile(
+                      leading: const Icon(Icons.call_split),
+                      title: Text(widget.repo.defaultBranch),
+                      subtitle: const Text('Use default branch'),
+                      onTap: () => Navigator.of(context).pop(widget.repo.defaultBranch),
+                    );
+                  }
+                  final branches = snapshot.data ?? const [];
+                  if (branches.isEmpty) {
+                    return ListTile(
+                      leading: const Icon(Icons.call_split),
+                      title: Text(widget.repo.defaultBranch),
+                      onTap: () => Navigator.of(context).pop(widget.repo.defaultBranch),
+                    );
+                  }
+                  return ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: branches.length,
+                    itemBuilder: (context, index) {
+                      final branch = branches[index];
+                      final isDefault = branch.name == widget.repo.defaultBranch;
+                      return ListTile(
+                        leading: const Icon(Icons.call_split),
+                        title: Text(branch.name),
+                        trailing: isDefault
+                            ? const Chip(label: Text('default'))
+                            : (branch.isProtected
+                                ? const Icon(Icons.shield_outlined, size: 18)
+                                : null),
+                        onTap: () => Navigator.of(context).pop(branch.name),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
