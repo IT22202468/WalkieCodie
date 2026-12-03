@@ -1,19 +1,17 @@
-# Remote AI Coding Agent Control Plane — Implementation Plan (v2)
+# Codie (formerly WalkieCodie) — Personal AI Assistant & Agent Control Plane Implementation Plan (v3)
 
 ## 1. What we're building
 
-A mobile app (iOS and Android, built with Flutter) that acts as a control-plane UI over **hosted coding agent APIs** — GitHub Copilot's coding agent and, later, Claude Code Routines / Managed Agents. We do not run our own agent loop, sandbox, or queue. The provider (GitHub or Anthropic) does that. Our job is:
+A mobile-first personal AI assistant (**Codie**, inspired by Tony Stark's Friday) built with **Flutter (iOS & Android)** and an always-on **Node.js / Fastify** backend, expanding WalkieCodie's remote coding-agent control plane into an all-around personal chief of staff.
 
-1. Let the user connect GitHub and pick a repo
-2. Send a prompt, which we forward to the chosen provider's task API
-3. Poll/stream the provider for status and activity
-4. Show the resulting PR/diff for review
-5. Let the user approve, request changes (follow-up prompt), or cancel
-6. Give this a genuinely good mobile UX: push notifications, live status, usage visibility — the part hosted providers don't offer
+### Core Capabilities
+1. **Software Development (Built — Phases 0–9)**: Orchestrate **GitHub Copilot**, **Claude** (Managed Agents API Key, Claude Code Routines, & local Pro/Max CLI), and **Gemini** (Google AI Pro via Antigravity CLI) — submit prompts, stream live logs, review PR diffs, send follow-ups, retry failed runs, and approve/merge PRs.
+2. **Proactive Plans & Reminders**: Track upcoming plans, deadlines, and calendar events; send proactive morning briefings and timely **FCM push reminders** when away from the desk.
+3. **Inbox Triage When Busy (Email & WhatsApp)**: Read, prioritize, and summarize incoming emails and WhatsApp messages during focus/busy windows, highlight urgent action items, and prepare draft replies (**human tap confirmation always required before sending**).
+4. **Documentation & Architecture Diagrams**: Draft technical/personal docs (Markdown) and generate system architecture/flow diagrams (**Mermaid / SVG**) viewable and shareable directly in the mobile app — or commit them directly into connected GitHub repositories.
+5. **Conversational & Optional Voice UX**: Unified **Codie** home chat/intent router alongside the task dashboard so natural requests (`"What urgent messages arrived?"`, `"Remind me Friday 9am..."`, `"Draw auth flow diagram"`, `"Fix bug in repo X"`) dispatch cleanly.
 
-**v1 targets one provider only: GitHub Copilot coding agent (Tasks API).** The backend is built with a provider-abstraction layer from the start so Claude Code Routines can be added in a later phase without restructuring anything.
-
-This is a build backlog for Claude Code — work phase by phase, don't attempt everything in one pass. A few details below (exact Copilot/Anthropic API auth requirements) are on services that evolved recently — confirm current docs before implementing Phase 1 and Phase 2, since auth mechanics in particular may have changed.
+> Note: Keep Phases 0–9 (`WalkieCodie` coding workflows) intact and additive; execute Phases 10–14 incrementally one phase at a time.
 
 ---
 
@@ -21,21 +19,22 @@ This is a build backlog for Claude Code — work phase by phase, don't attempt e
 
 | Layer | Choice | Notes |
 |---|---|---|
-| Client (mobile only) | Flutter (Dart) | Native iOS and Android apps compiled from a single Dart codebase |
-| UI & Styling | Flutter Material 3 / Cupertino | Widget-based declarative UI with custom themes and mobile-optimized layouts |
-| State & data fetching | Riverpod + Dio | Riverpod for reactive state caching; Dio for HTTP networking |
-| Backend API | Node.js + Fastify + TypeScript | Thin — no worker/queue infra needed for agent execution itself |
-| GitHub auth (login + repo access) | GitHub OAuth App or GitHub App user-to-server flow | For login and repo listing |
-| Copilot task trigger auth | User-scoped fine-grained PAT (see §6) | Required because Copilot billing is tied to a specific user account — confirm current requirement against GitHub's docs, this has been in flux |
-| DB | Postgres (Supabase or Neon) | |
-| ORM | Drizzle ORM | |
-| Status polling | Lightweight repeatable job (BullMQ + Redis, or even a simple cron-style interval job) | Not an execution queue — just polls provider task status, since Copilot's API is poll-based |
-| Realtime updates to client | WebSockets (`@fastify/websocket` backend, `web_socket_channel` Flutter) | Backend polls provider, pushes deltas to connected mobile clients |
-| Push notifications | Firebase Cloud Messaging (`firebase_messaging` + APNs/FCM) | Backend triggers push alerts via Firebase Admin SDK when tasks change state |
-| GitHub API calls (repo, PR, diff) | Octokit | |
-| Secrets storage | Encrypted columns in Postgres (per-user PAT / API keys) | Never expose these to the client after initial entry; client stores session JWT in `flutter_secure_storage` |
-| Hosting (backend) | Fly.io or Railway | |
-| Mobile app distribution | Apple TestFlight / Google Play Console | Pure mobile client distribution |
+| Client (mobile) | Flutter (Dart) | Single codebase targeting Android & iOS |
+| UI & Styling | Flutter Material 3 / Cupertino | Unified Codie chat + task/artifact/inbox views |
+| State & data fetching | Riverpod + Dio | Reactive state caching and typed API client |
+| Backend API & Orchestrator | Node.js + Fastify + TypeScript | Intent router, coding agent control plane, scheduler, connectors |
+| Coding Agent Providers | Copilot Tasks API, Claude (API / Routines / CLI), Gemini (`agy` CLI) | Unified `AgentTaskProvider` interface |
+| Assistant Reasoning / Docs / Diagrams | Configurable LLM provider (Gemini via `agy` / AI Pro, Claude, or API) | Intent classification, summarization, doc & Mermaid generation |
+| Diagram Rendering | Mermaid (`flutter_svg` / WebView or backend `mermaid-cli` / Kroki) | Converts Mermaid/PlantUML into mobile-friendly SVG/PNG |
+| Email Ingestion | IMAP (`imapflow` + App Password) or Gmail API (OAuth) | IMAP + App Password recommended for personal 24/7 use (avoids 7-day Gmail Testing token expiry) |
+| Calendar Integration | Google Calendar API (OAuth 2.0) | Two-way schedule reads + confirmed event creation |
+| WhatsApp Triage | Android `NotificationListenerService` *(recommended)* or optional `Baileys` bridge | Notification listener has zero WhatsApp ToS/ban risk; linked-device bridge is optional & read-only by default |
+| DB | Postgres (Supabase) via Drizzle ORM | Encrypted credentials, tasks, memories, reminders, inbox summaries, artifacts |
+| Scheduler / Polling | Node interval jobs / `node-cron` | Status polling with exponential backoff, reminder/briefing triggers, inbox sync |
+| Realtime updates | WebSockets (`@fastify/websocket`, `web_socket_channel`) | Live task streams, assistant message deltas, status alerts |
+| Push notifications | Firebase Cloud Messaging (`firebase-admin` + `firebase_messaging`) | Alerts for PR reviews, failures, scheduled reminders, and urgent inbox digests |
+| Secrets storage | AES-256-GCM encrypted Postgres columns | Per-user PATs, API keys, IMAP passwords, OAuth tokens; mobile stores JWT in `flutter_secure_storage` |
+| Hosting (backend) | **TierHive Maximum VPS** (4 GB RAM, 50 GB NVMe SSD) + PM2 + Caddy | Caddy provides automatic HTTPS/`wss://` reverse proxy; 2 GB swap recommended |
 
 ---
 
@@ -44,37 +43,38 @@ This is a build backlog for Claude Code — work phase by phase, don't attempt e
 ```
 /repo-root
   /apps
-    /mobile              # Flutter mobile app (iOS & Android)
-    /backend             # Fastify API server + status poller
+    /mobile                    # Flutter mobile app (Codie / WalkieCodie)
+    /backend                   # Fastify API server, WebSocket hub, pollers, Codie orchestrator & connectors
   /packages
-    /shared-types         # Shared schemas & TS types for backend; Dart models in mobile matched via freezed/json_serializable
-    /db                    # Drizzle schema + migrations
-    /providers              # Provider abstraction + implementations
+    /shared-types              # Shared Zod schemas & TS types (providers, tasks, assistant, reminders, inbox, artifacts)
+    /db                        # Drizzle schema + Supabase migrations
+    /providers                 # Coding agent providers + local CLI/Git PR orchestrator
       provider.interface.ts
+      local-git-cli.runner.ts
       github-copilot.provider.ts
-      claude-routine.provider.ts   # added in Phase 8, stubbed earlier
+      claude-routine.provider.ts
+      gemini-antigravity.provider.ts
   package.json
 ```
 
-No `/worker` app in this version — there's no sandbox execution happening on our infrastructure.
-
 ---
 
-## 4. Provider abstraction (the key design decision)
+## 4. Provider & Tool Abstractions
 
-Every provider implements the same interface. The backend and UI never talk to GitHub Copilot or Claude APIs directly — only through this.
+### Coding Agent Interface (`AgentTaskProvider` — Implemented)
 
 ```typescript
-// packages/providers/provider.interface.ts
+// packages/providers/src/provider.interface.ts
 
 interface AgentTaskProvider {
-  id: 'github_copilot' | 'claude_routine';
+  readonly id: 'github_copilot' | 'claude_routine' | 'gemini_antigravity';
 
   createTask(input: {
     repoFullName: string;
     baseBranch: string;
     prompt: string;
     userCredentials: ProviderCredentials;
+    repoAccessToken?: string;
   }): Promise<{ providerTaskId: string }>;
 
   getTaskStatus(providerTaskId: string, creds: ProviderCredentials): Promise<{
@@ -84,137 +84,188 @@ interface AgentTaskProvider {
   }>;
 
   sendFollowup(providerTaskId: string, prompt: string, creds: ProviderCredentials): Promise<void>;
-
   cancelTask(providerTaskId: string, creds: ProviderCredentials): Promise<void>;
 }
 ```
 
-`GithubCopilotProvider` implements this against the Copilot Tasks API (create task with `create_pull_request: true`, poll status, post PR review comments for follow-ups since that's how Copilot ingests iteration requests). `ClaudeRoutineProvider` is written in Phase 8 against the Routines/Managed Agents API, mapping its session/event model onto the same interface. Because the rest of the app only depends on the interface, adding it is additive.
+### Codie Skill & Connector Modules (Phases 11–14)
+- **Intent Router**: Classifies user prompts/voice commands into structured actions (`conversation`, `coding_task`, `reminder_manage`, `artifact_doc_diagram`, `inbox_briefing`).
+- **Connector Adapters**: Modular read + draft-only interfaces for `EmailConnector` (`imapflow` / Gmail), `CalendarConnector` (Google Calendar), and `MessagingDigestConnector` (Android Notification Sync / optional `Baileys` bridge).
+- **Artifact Service**: Generates and versions Markdown documents and Mermaid diagrams, optionally exporting/committing them to a chosen GitHub repo.
 
 ---
 
 ## 5. Data model (Postgres via Drizzle)
 
+### Existing Tables (Phases 0–9)
+- `users` (`id`, `github_user_id`, `github_username`, `avatar_url`, `encrypted_github_token`, `created_at`)
+- `user_credentials` (`id`, `user_id`, `provider`, `encrypted_secret`, `created_at`)
+- `repos` (`id`, `user_id`, `github_repo_id`, `full_name`, `default_branch`, `created_at`)
+- `tasks` (`id`, `repo_id`, `user_id`, `provider`, `provider_task_id`, `status`, `prompt`, `pr_url`, `created_at`, `updated_at`)
+- `task_events` (`id`, `task_id`, `type`, `payload`, `created_at`)
+- `device_push_tokens` (`id`, `user_id`, `token`, `platform`, `created_at`, `updated_at`)
+
+### Planned Codie Tables (Phases 10–14)
 ```
-users
+cli_runs                                   # Phase 10: persist LocalGitCliOrchestrator runs across VPS restarts
+  id                text PK                -- e.g. agy_... / ccli_...
+  user_id           uuid FK -> users.id
+  provider          text
+  repo_full_name    text
+  base_branch       text
+  branch_name       text
+  repo_dir          text
+  session_id        text nullable
+  status            text
+  pr_url            text nullable
+  activity_log      jsonb
+  updated_at        timestamptz
+
+assistant_threads & assistant_messages     # Phase 11: Codie chat history & tool call audit
   id                uuid PK
-  github_user_id     bigint unique
-  github_username    text
-  avatar_url         text
-  created_at         timestamptz
+  user_id           uuid FK -> users.id
+  role              text                   -- 'user' | 'assistant' | 'system'
+  intent            text                   -- 'chat' | 'coding' | 'reminder' | 'artifact' | 'inbox'
+  content           text
+  metadata          jsonb                  -- linked taskId, artifactId, reminderId, etc.
+  created_at        timestamptz
 
-user_credentials
-  id                    uuid PK
-  user_id                uuid FK -> users.id
-  provider               text          -- 'github_copilot' | 'claude_routine'
-  encrypted_secret        text          -- PAT or API key, encrypted at rest
-  created_at              timestamptz
-
-repos
+reminders                                  # Phase 11: future plans, deadlines & recurring briefings
   id                uuid PK
-  user_id            uuid FK -> users.id
-  github_repo_id      bigint unique
-  full_name           text        -- "owner/repo"
-  default_branch      text
-  created_at           timestamptz
+  user_id           uuid FK -> users.id
+  title             text
+  notes             text nullable
+  due_at            timestamptz
+  recurrence_rule   text nullable          -- optional cron/RRULE
+  status            text                   -- 'pending' | 'notified' | 'completed' | 'snoozed'
+  source            text                   -- 'manual' | 'calendar' | 'email' | 'whatsapp'
+  created_at        timestamptz
 
-tasks
-  id                    uuid PK
-  repo_id                uuid FK -> repos.id
-  user_id                uuid FK -> users.id
-  provider                text        -- 'github_copilot' | 'claude_routine'
-  provider_task_id         text        -- id assigned by the provider
-  status                   text        -- queued | in_progress | awaiting_review | completed | failed | timed_out | cancelled
-  prompt                   text        -- latest prompt (task can be updated with follow-ups)
-  pr_url                    text nullable
-  created_at                timestamptz
-  updated_at                timestamptz
+memories                                   # Phase 11: long-term user preferences & facts
+  id                uuid PK
+  user_id           uuid FK -> users.id
+  category          text                   -- 'preference' | 'plan' | 'contact' | 'project'
+  content           text
+  created_at        timestamptz
 
-task_events
-  id            uuid PK
-  task_id       uuid FK -> tasks.id
-  type          text     -- prompt_submitted | status_change | activity | followup | pr_opened | error
-  payload       jsonb
-  created_at    timestamptz
+artifacts                                  # Phase 12: generated docs & Mermaid/SVG diagrams
+  id                uuid PK
+  user_id           uuid FK -> users.id
+  kind              text                   -- 'markdown_doc' | 'mermaid_diagram'
+  title             text
+  source_content    text                   -- Markdown or Mermaid definition
+  rendered_svg      text nullable
+  linked_repo_id    uuid nullable FK -> repos.id
+  created_at        timestamptz
+
+inbox_items                                # Phases 13–14: sanitized summaries of unread emails/WhatsApp
+  id                uuid PK
+  user_id           uuid FK -> users.id
+  channel           text                   -- 'email' | 'whatsapp'
+  external_id       text
+  sender            text
+  subject_or_chat   text nullable
+  summary           text
+  priority          text                   -- 'urgent' | 'normal' | 'low'
+  draft_reply       text nullable
+  received_at       timestamptz
+  is_read_by_user   boolean default false
 ```
-
-No `task_diffs` table in v1 — the diff lives on the GitHub PR itself; fetch it on demand via Octokit when the user opens the diff screen, optionally cache the last-fetched version in memory/client cache rather than duplicating it in Postgres.
 
 ---
 
-## 6. Auth — the part that needs care
+## 6. Auth & External Connections
 
-Two separate credentials, don't conflate them:
-
-1. **GitHub login + repo listing** — standard OAuth (GitHub App user-to-server flow or plain OAuth App). This is what lets the user sign in and see their repos.
-2. **Triggering Copilot tasks** — community reports as of mid-2026 indicate the Copilot Tasks API requires a fine-grained **personal access token** tied to the specific user, because Copilot billing is identified at the user level, and that a GitHub App token doesn't satisfy this. For v1: after login, prompt the user to generate a fine-grained PAT (scopes: read/write Contents, Issues, Pull Requests, Actions; read Metadata) and paste it in during onboarding. Store it encrypted. **Verify this requirement against current GitHub docs before building Phase 1** — this is exactly the kind of detail that gets fixed/changed as an API moves out of preview.
-
-This two-credential model is also why `user_credentials` is a separate table keyed by provider — when Claude Routines is added, it gets its own row (an Anthropic API key, or an OAuth-linked token if Anthropic offers one by then) without touching the GitHub credential.
+1. **GitHub Login & Coding Credentials (Implemented)**:
+   - GitHub OAuth session JWT + per-provider encrypted entries in `user_credentials` (`github_copilot` PAT, `claude_routine` API Key / Routine Webhook / Max CLI, `gemini_antigravity` AI Pro `agy` CLI).
+2. **Email / Calendar Credentials (Phase 13)**:
+   - Email stored per user in `user_credentials` (`provider = 'email_imap'` with encrypted `{ host, port, user, appPassword }`, or Gmail OAuth tokens).
+   - Google Calendar stored with standard OAuth 2.0 refresh token (`provider = 'google_calendar'`).
+3. **WhatsApp Ingestion (Phase 14)**:
+   - Preferred on-device Android `NotificationListenerService` sends sanitized incoming message notifications directly over the user's existing authenticated JWT session (`POST /inbox/ingest/notification`).
+   - Optional self-hosted `Baileys` session keys stored encrypted on the TierHive VPS if explicit linked-device history sync is opted into.
 
 ---
 
 ## 7. Backend API surface
 
+### Implemented (Phases 0–9)
 ```
-GET    /auth/github/login             # redirect to GitHub OAuth
-GET    /auth/github/callback          # exchange code, create/find user, issue session JWT
-GET    /me                            # current user
+GET    /health
+GET    /auth/github/login
+GET    /auth/github/callback
+GET    /me
 
-POST   /credentials/:provider          # store a PAT/API key for a provider (e.g. github_copilot)
-GET    /credentials                     # list which providers user has configured (never returns the secret)
+GET    /credentials
+POST   /credentials/:provider
+DELETE /credentials/:provider
 
-GET    /repos                          # list user's repos (via GitHub API using login token)
+GET    /repos
+GET    /repos/github
+GET    /repos/github/:owner/:repo/branches
+POST   /repos/connect
 
-POST   /tasks                          # { repo_id, prompt, provider } -> creates provider task, stores task row
-GET    /tasks                          # list user's tasks
-GET    /tasks/:id                      # task detail
-GET    /tasks/:id/diff                  # proxies to GitHub API to fetch the PR diff for the task
-POST   /tasks/:id/followup               # send a new prompt (posts PR comment for Copilot, or new routine event for Claude)
-POST   /tasks/:id/approve                # merge PR / mark approved
-POST   /tasks/:id/cancel                 # cancel task via provider
+POST   /tasks
+GET    /tasks
+GET    /tasks/:id
+POST   /tasks/:id/sync
+POST   /tasks/:id/retry
+GET    /tasks/:id/diff
+POST   /tasks/:id/followup
+POST   /tasks/:id/approve
+POST   /tasks/:id/cancel
+WS     /tasks/:id/stream
 
-WS     /tasks/:id/stream                 # live task_events stream while task is in progress
+POST   /devices/push-token
+DELETE /devices/push-token
+GET    /usage
 ```
 
-The status poller (a repeatable background job) calls each in-progress task's provider `getTaskStatus`, diffs against last known status, writes `task_events` rows on change, and pushes over the WebSocket. This replaces the entire "worker executes the agent" concept from the earlier plan — the poller just watches, it doesn't do the work.
+### Planned Codie Endpoints (Phases 11–14)
+```
+POST   /assistant/chat                  # Send prompt/command to Codie intent router
+GET    /assistant/threads               # List conversation history
+WS     /assistant/stream                # Live streaming Codie responses & tool updates
+
+GET    /reminders                       # List upcoming plans/reminders
+POST   /reminders
+PATCH  /reminders/:id                   # Complete, snooze, or reschedule
+
+GET    /memories                        # View/manage saved personal context
+DELETE /memories/:id
+
+GET    /artifacts                       # List generated docs & diagrams
+POST   /artifacts/generate              # Create Markdown doc or Mermaid diagram
+POST   /artifacts/:id/commit            # Optional: push doc/diagram to connected GitHub repo
+
+GET    /inbox/digest                    # Filtered summary of WhatsApp + email while busy
+POST   /inbox/sync                      # Trigger immediate email/calendar sync
+POST   /inbox/ingest/notification       # Android on-device notification ingestion endpoint
+POST   /inbox/:id/approve-reply         # Explicit user confirmation required to send drafted reply
+```
 
 ---
 
 ## 8. Frontend (Flutter) structure
 
 ```
-/apps/mobile
-  /android
-  /ios
-  /lib
-    /core
-      /constants
-      /network                  # Dio client, auth interceptor, base options
-      /storage                  # flutter_secure_storage service (JWT token storage)
-      /websocket                # WebSocket client service via web_socket_channel
-    /models                     # Data models (json_serializable/freezed: Task, Repo, TaskEvent, Diff)
-    /providers                  # Riverpod providers (auth, task list, active task stream, repos)
-    /router
-      app_router.dart           # Declarative navigation with go_router
-    /screens
-      /auth
-        login_screen.dart       # GitHub OAuth initiation via deep linking / custom tabs
-        connect_copilot_screen.dart # PAT entry screen, explains why it's needed
-      /dashboard
-        dashboard_screen.dart   # Task list / active agent control-plane dashboard
-        repos_screen.dart       # Connected repos
-        usage_screen.dart       # Usage metrics (see Phase 7)
-      /task
-        task_detail_screen.dart # Activity feed -> diff review -> approve/followup/cancel
-    /widgets
-      diff_viewer.dart          # Syntax-highlighted mobile PR diff viewer with line changes
-      activity_feed.dart        # Real-time event log timeline
-      repo_picker.dart
-      prompt_input.dart
-      provider_badge.dart       # Shows which provider (Copilot/Claude) ran a task
-    main.dart                   # App entrypoint (initializes Firebase, Riverpod ProviderScope)
-    app.dart                    # MaterialApp with Material 3 theme & router
-  pubspec.yaml
+/apps/mobile/lib
+  /core
+    /auth
+    /constants
+    /network
+    /notifications
+    /storage
+    /ui                         # Shared rootScaffoldMessengerKey & snackbar helpers
+    /websocket
+  /models                       # Task, Repo, Diff, Usage, Credential (+ future Reminder, Artifact, InboxItem)
+  /providers                    # Riverpod providers
+  /router/app_router.dart
+  /screens
+    /auth                       # Login, ConnectCopilot, ConnectClaude, ConnectGemini
+    /dashboard                  # Codie Home / Dashboard, Repos, Usage (+ future Briefings, Reminders, Inbox, Artifacts)
+    /task                       # TaskDetailScreen (live stream, diff review, approve/followup/cancel/retry)
+  /widgets                      # ActivityFeed, DiffViewer, PromptInputCard, ProviderBadge, StateViews (+ DiagramViewer)
 ```
 
 ---
@@ -222,68 +273,72 @@ The status poller (a repeatable background job) calls each in-progress task's pr
 ## 9. Environment variables / secrets checklist
 
 ```
-# Backend
+# Backend (Phases 0–9 Implemented)
+PORT=3000
+HOST=0.0.0.0
+NODE_ENV=production
+DATABASE_URL
+JWT_SECRET
+CREDENTIAL_ENCRYPTION_KEY
 GITHUB_OAUTH_CLIENT_ID
 GITHUB_OAUTH_CLIENT_SECRET
-DATABASE_URL
-REDIS_URL                      # only needed if using BullMQ for the status poller
-JWT_SECRET
-CREDENTIAL_ENCRYPTION_KEY      # for encrypting stored PATs/API keys at rest
-FIREBASE_SERVICE_ACCOUNT_KEY   # for FCM push notifications via Firebase Admin SDK
+GITHUB_OAUTH_CALLBACK_URL
+FIREBASE_SERVICE_ACCOUNT_KEY
+TASK_CREATE_RATE_LIMIT_MAX=10
+TASK_CREATE_RATE_LIMIT_WINDOW_MS=60000
+AGY_PATH                              # optional override on Linux VPS
+CLAUDE_PATH                           # optional override on Linux VPS
 
-# Mobile app (Flutter configuration via --dart-define or .env)
+# Backend Additions (Phases 11–14)
+GOOGLE_CALENDAR_CLIENT_ID             # optional if using Calendar OAuth
+GOOGLE_CALENDAR_CLIENT_SECRET
+CODIE_LLM_PROVIDER                    # default reasoning backend for summaries/docs/diagrams
+
+# Mobile (--dart-define)
 API_BASE_URL
 WS_BASE_URL
 ```
-
-Note there's no `ANTHROPIC_API_KEY` or `E2B_API_KEY` at the platform level anymore — per-user credentials for whichever provider they use are stored in `user_credentials`, not as global backend secrets. This is a meaningful shift: you're not paying for agent execution, your users are (via their own Copilot/Claude subscriptions), which also simplifies your own cost model considerably.
 
 ---
 
 ## 10. Phased build plan
 
-**Phase 0 — Repo scaffolding**
-Monorepo setup, shared TS config for backend, Drizzle schema + first migration, Fastify health check, Flutter app boots on iOS & Android emulator/simulator.
+### WalkieCodie Foundation (Completed)
+- **Phase 0 — Repo scaffolding**: Monorepo, TS configs, Drizzle Postgres schema, Fastify health endpoint, Flutter shell. ✅
+- **Phase 1 — GitHub login**: OAuth flow, JWT session, `/me`, `/repos`, Flutter deep-link login & repo/branch picker. ✅
+- **Phase 2 — Copilot credential + provider**: Encrypted PAT storage, `GithubCopilotProvider` (`createTask`, `getTaskStatus`, `cancelTask`). ✅
+- **Phase 3 — Task creation + polling**: `POST /tasks`, `TaskPoller`, `task_events` audit log, mobile composer & list. ✅
+- **Phase 4 — Diff retrieval + review UI**: `GET /tasks/:id/diff`, Octokit proxy, mobile `DiffViewer`. ✅
+- **Phase 5 — Approve / follow-up / cancel**: PR merge (`squash`/`merge`/`rebase`), `@copilot` follow-up comments, cancel controls. ✅
+- **Phase 6 — Live activity feed + WebSocket**: `@fastify/websocket`, `TaskStreamHub`, Flutter live timeline updates. ✅
+- **Phase 7 — Push notifications + usage**: `device_push_tokens`, Firebase Admin SDK alerts, `GET /usage` & `UsageScreen`. ✅
+- **Phase 8 — Multi-provider expansion**: `ClaudeRoutineProvider` (API Key, Routine Trigger, & Pro/Max CLI) + `GeminiAntigravityProvider` (Google AI Pro `agy` CLI) + 3-way mobile provider picker + `POST /tasks/:id/retry`. ✅
+- **Phase 9 — Polish / hardening**: Sliding-window per-user rate limiter (`429`), poller exponential backoff & failure surfacing, empty/loading/error UI polish, provider status guidance, Flutter `_dependents.isEmpty` lifecycle fixes. ✅
 
-**Phase 1 — GitHub login**
-OAuth flow, JWT session, `/me`, `/repos` endpoint using the login token. Login + repo picker screens in Flutter with deep link authentication handling. *Confirm current GitHub OAuth/App requirements before starting.*
-
-**Phase 2 — Copilot credential + provider implementation**
-PAT entry screen + encrypted storage. `GithubCopilotProvider` implementing the interface against the real Tasks API: create task, get status, cancel. *Confirm current Copilot Tasks API auth/endpoint shape before starting — this is the highest-uncertainty phase in the plan.*
-
-**Phase 3 — Task creation + status polling**
-`POST /tasks` creates a provider task and a DB row. Background poller updates status and writes `task_events`. Validate end to end with a real repo before building more UI on top.
-
-**Phase 4 — Diff retrieval + review UI**
-`GET /tasks/:id/diff` proxies the PR diff via Octokit. Mobile diff viewer widget in Flutter, file list, expand/collapse, syntax highlighting.
-
-**Phase 5 — Approve / follow-up / cancel actions**
-Wire the three actions to their endpoints — approve merges/marks-approved, follow-up posts a PR comment (Copilot's iteration mechanism), cancel calls the provider.
-
-**Phase 6 — Live activity feed + WebSocket**
-Stream `task_events` to the Flutter client via WebSocket (`web_socket_channel`) while a task is in progress instead of just polling on open.
-
-**Phase 7 — Push notifications + usage dashboard**
-Firebase Cloud Messaging (FCM/APNs) registration in Flutter via `firebase_messaging`; notify on `awaiting_review`/`failed`/`completed`. Usage screen showing task counts and, if the Copilot API exposes premium-request consumption, surface it — otherwise track task counts locally as a proxy and revisit once usage-reporting endpoints are confirmed.
-
-**Phase 8 — Add Claude Code Routines as a second provider**
-Implement `ClaudeRoutineProvider` against the same interface. Add a provider picker to the "new task" screen. This is the phase that proves the abstraction was worth building.
-
-**Phase 9 — Polish/hardening**
-Error states, retry logic on poller failures, rate-limit task creation per user, better empty/loading states, provider-specific status messaging (Copilot's `waiting_for_user` vs Claude's equivalent).
+### Codie Expansion (New Phases)
+- **Phase 10 — TierHive VPS Deployment & Persistent CLI Runs**
+  Deploy `apps/backend` on the TierHive Maximum VPS (4 GB RAM, 50 GB NVMe, 2 GB swap, PM2, Caddy auto-HTTPS/`wss://`). Persist `LocalGitCliOrchestrator` run state (`cli_runs` table) so active/finished `agy` and `claude` workspaces survive PM2 restarts cleanly. Add signed release APK keystore config.
+- **Phase 11 — Codie Assistant Brain, Memory & Proactive Reminders**
+  Rebrand mobile shell to **Codie** with a conversational assistant screen routing between general Q&A, coding tasks, and reminder scheduling. Add Postgres `assistant_messages`, `reminders`, and `memories` tables plus a background VPS scheduler sending **FCM morning briefings** and due-time reminders. *(Optional follow-on: push-to-talk voice input & TTS responses.)*
+- **Phase 12 — Documentation & Diagram Generation**
+  Add Markdown documentation & **Mermaid** diagram generation (`POST /artifacts/generate`) backed by user-configured Claude/Gemini quota, render crisp zoomable SVG diagrams inside Flutter, and support one-tap export/commit to a selected GitHub repository.
+- **Phase 13 — Email Triage & Google Calendar Sync**
+  Add read-only email synchronization (`imapflow` + App Password recommended, plus optional Gmail OAuth) and **Google Calendar** sync for tracking plans/meetings. Codie summarizes unread messages when busy, highlights urgent items, links deadlines into `reminders`, and prepares draft replies (never sending without explicit tap confirmation).
+- **Phase 14 — WhatsApp Catch-up & Busy Digest**
+  Implement on-device Android `NotificationListenerService` capture (encrypted sync to `POST /inbox/ingest/notification`, zero WhatsApp ban risk) to summarize missed personal WhatsApp messages/groups while busy — with an optional isolated VPS `Baileys` bridge toggle clearly gated as read-only unless user confirms any drafted reply.
 
 ---
 
-## 11. Security checklist
+## 11. Security & Safety Checklist
 
-- PATs/API keys encrypted at rest, decrypted only in-memory when calling a provider, never sent back to the client after initial entry
-- Rate-limit `/tasks` creation per user regardless of provider-side limits — protects against runaway UI bugs, not just abuse
-- JWT stored in `flutter_secure_storage` (iOS Keychain & Android KeyStore), never in unencrypted SharedPreferences
-- Log every status transition to `task_events` as an audit trail
-- Never auto-merge — approval stays a manual user action regardless of provider
+- Encrypt all user credentials (PATs, API keys, IMAP app passwords, OAuth tokens) at rest with AES-256-GCM; decrypt only in memory per request/job and never return secrets to clients.
+- Enforce per-user rate limits on task creation, assistant generation endpoints, and external connector syncs.
+- **Prompt Injection Isolation (Phases 13–14)**: Treat all incoming email bodies and WhatsApp notifications as **untrusted data** during summarization — strip/deny direct tool invocation from untrusted message text so malicious messages cannot trigger code edits, PR merges, or outgoing replies.
+- **Manual Confirmation Gate**: Never auto-merge PRs, never auto-send emails, and never auto-send WhatsApp messages — every external write/send action requires an explicit user confirmation tap on mobile.
+- Store mobile session JWT in `flutter_secure_storage` (Android KeyStore / iOS Keychain) and audit all task & connector actions in Postgres.
 
 ---
 
-## 12. Explicitly out of scope for v1
+## 12. Explicitly out of scope for now
 
-Multi-repo tasks in one run, team/org shared workspaces, self-hosted sandbox fallback, in-app billing, offline mode, custom diff syntax themes.
+Multi-user workspace sharing/teams, automated unattended outbound email/WhatsApp replies without user confirmation, multi-repo edits in a single coding run, custom diff syntax theme editors, and in-app billing.
