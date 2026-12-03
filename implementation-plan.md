@@ -11,7 +11,7 @@ A mobile-first personal AI assistant (**Codie**, inspired by Tony Stark's Friday
 4. **Documentation & Architecture Diagrams**: Draft technical/personal docs (Markdown) and generate system architecture/flow diagrams (**Mermaid / SVG**) viewable and shareable directly in the mobile app — or commit them directly into connected GitHub repositories.
 5. **Conversational & Optional Voice UX**: Unified **Codie** home chat/intent router alongside the task dashboard so natural requests (`"What urgent messages arrived?"`, `"Remind me Friday 9am..."`, `"Draw auth flow diagram"`, `"Fix bug in repo X"`) dispatch cleanly.
 
-> Note: Keep Phases 0–9 (`WalkieCodie` coding workflows) intact and additive; execute Phases 10–14 incrementally one phase at a time.
+> Note: Keep Phases 0–9 (`WalkieCodie` coding workflows) intact and additive; execute Phases 10–15 incrementally one phase at a time (developing locally first before TierHive VPS deployment).
 
 ---
 
@@ -315,17 +315,19 @@ WS_BASE_URL
 - **Phase 8 — Multi-provider expansion**: `ClaudeRoutineProvider` (API Key, Routine Trigger, & Pro/Max CLI) + `GeminiAntigravityProvider` (Google AI Pro `agy` CLI) + 3-way mobile provider picker + `POST /tasks/:id/retry`. ✅
 - **Phase 9 — Polish / hardening**: Sliding-window per-user rate limiter (`429`), poller exponential backoff & failure surfacing, empty/loading/error UI polish, provider status guidance, Flutter `_dependents.isEmpty` lifecycle fixes. ✅
 
-### Codie Expansion (New Phases)
-- **Phase 10 — TierHive VPS Deployment & Persistent CLI Runs**
-  Deploy `apps/backend` on the TierHive Maximum VPS (4 GB RAM, 50 GB NVMe, 2 GB swap, PM2, Caddy auto-HTTPS/`wss://`). Persist `LocalGitCliOrchestrator` run state (`cli_runs` table) so active/finished `agy` and `claude` workspaces survive PM2 restarts cleanly. Add signed release APK keystore config.
+### Codie Expansion (Local-First Sequence, Then TierHive Deployment)
+- **Phase 10 — Local CLI Run Persistence (`cli_runs`)**
+  Persist `LocalGitCliOrchestrator` run state (`cli_runs` table in Postgres) so active/finished `agy` and `claude` workspaces survive local backend restarts cleanly, reconcile interrupted runs on startup, and support follow-ups after restarts.
 - **Phase 11 — Codie Assistant Brain, Memory & Proactive Reminders**
-  Rebrand mobile shell to **Codie** with a conversational assistant screen routing between general Q&A, coding tasks, and reminder scheduling. Add Postgres `assistant_messages`, `reminders`, and `memories` tables plus a background VPS scheduler sending **FCM morning briefings** and due-time reminders. *(Optional follow-on: push-to-talk voice input & TTS responses.)*
+  Rebrand the mobile shell to **Codie** with a conversational assistant tab routing between general Q&A, coding tasks, memory saves, and reminder scheduling. Add Postgres `assistant_messages`, `reminders`, and `memories` tables plus a background scheduler sending **FCM** plan reminders and morning briefings. *(Optional follow-on: push-to-talk voice input & TTS responses.)*
 - **Phase 12 — Documentation & Diagram Generation**
   Add Markdown documentation & **Mermaid** diagram generation (`POST /artifacts/generate`) backed by user-configured Claude/Gemini quota, render crisp zoomable SVG diagrams inside Flutter, and support one-tap export/commit to a selected GitHub repository.
 - **Phase 13 — Email Triage & Google Calendar Sync**
   Add read-only email synchronization (`imapflow` + App Password recommended, plus optional Gmail OAuth) and **Google Calendar** sync for tracking plans/meetings. Codie summarizes unread messages when busy, highlights urgent items, links deadlines into `reminders`, and prepares draft replies (never sending without explicit tap confirmation).
 - **Phase 14 — WhatsApp Catch-up & Busy Digest**
   Implement on-device Android `NotificationListenerService` capture (encrypted sync to `POST /inbox/ingest/notification`, zero WhatsApp ban risk) to summarize missed personal WhatsApp messages/groups while busy — with an optional isolated VPS `Baileys` bridge toggle clearly gated as read-only unless user confirms any drafted reply.
+- **Phase 15 — TierHive VPS Deployment & Signed Release APK (Moved to Later)**
+  Deploy `apps/backend` on the TierHive Maximum VPS (4 GB RAM, 50 GB NVMe, 2 GB swap, PM2, Caddy auto-HTTPS/`wss://`), log in CLI providers on the VPS, update GitHub OAuth callbacks, and build the signed release Android APK.
 
 ---
 

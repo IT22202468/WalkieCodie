@@ -4,7 +4,7 @@ Last Updated: 2026-12-03
 
 ## 1. Project Overview & Progress Summary
 
-**Codie** (evolving from **WalkieCodie**) is a mobile-first AI personal assistant and remote coding-agent control plane built with **Flutter (iOS & Android)** and an always-on **Node.js/Fastify** backend. Phases 0–9 (multi-provider coding control plane across **GitHub Copilot**, **Claude API/Routines/Pro+Max CLI**, and **Gemini Antigravity CLI**) are complete; Phases 10–14 expand the platform into a "Friday"-style personal assistant (reminders, memory, docs, diagrams, email/calendar, and WhatsApp digests) hosted on a TierHive VPS.
+**Codie** (evolving from **WalkieCodie**) is a mobile-first AI personal assistant and remote coding-agent control plane built with **Flutter (iOS & Android)** and an always-on **Node.js/Fastify** backend. Phases 0–9 (multi-provider coding control plane across **GitHub Copilot**, **Claude API/Routines/Pro+Max CLI**, and **Gemini Antigravity CLI**) are complete; Phases 10–14 build **Codie**'s local assistant features (CLI persistence, assistant brain/memory/reminders, docs, diagrams, email/calendar, and WhatsApp digests) first, with **Phase 15** handling TierHive VPS deployment and release builds later.
 
 ### Status Tracker
 
@@ -20,11 +20,12 @@ Last Updated: 2026-12-03
 | **Phase 7** | **Push notifications (FCM / APNs) & usage dashboard** | **COMPLETED** | **2026-12-02** |
 | **Phase 8** | **Claude (API/Routines/CLI) & Gemini Antigravity integrations** | **COMPLETED** | **2026-12-03** |
 | **Phase 9** | **Hardening, error states, retry logic, & polish** | **COMPLETED** | **2026-12-03** |
-| Phase 10 | TierHive VPS deployment, `cli_runs` persistence & signed release APK | **NEXT UP** | Pending |
-| Phase 11 | Codie assistant brain, memory, proactive briefings & reminders | PENDING | Pending |
+| Phase 10 | Local CLI run persistence (`cli_runs` DB recovery) | **IN PROGRESS** | Pending |
+| Phase 11 | Codie assistant brain, memory, proactive briefings & reminders | **IN PROGRESS** | Pending |
 | Phase 12 | Documentation & Mermaid/SVG diagram generation + repo export | PENDING | Pending |
 | Phase 13 | Email inbox triage (`imapflow`/Gmail) & Google Calendar sync | PENDING | Pending |
 | Phase 14 | WhatsApp catch-up & busy digest (Android notification listener / bridge) | PENDING | Pending |
+| Phase 15 | TierHive VPS deployment (`wss://`/PM2/Caddy) & signed release APK | POSTPONED / LATER | Pending |
 
 ---
 
@@ -253,10 +254,11 @@ flutter run
 
 ---
 
-## 13. Upcoming: Codie Personal Assistant Expansion (Phases 10–14)
+## 13. Upcoming: Codie Personal Assistant Expansion (Phases 10–15)
 
-- **Phase 10 — TierHive VPS Deployment & Persistent CLI Runs**: Host `apps/backend` on TierHive Maximum (4 GB RAM, 50 GB NVMe, PM2, Caddy HTTPS/`wss://`), persist `LocalGitCliOrchestrator` runs (`cli_runs` table) across restarts, and configure Android release signing.
-- **Phase 11 — Codie Assistant Brain, Memory & Reminders**: Rebrand UI shell to **Codie**, add conversational intent router (`assistant_threads`, `assistant_messages`, `reminders`, `memories`), proactive FCM morning briefings & plan reminders, and optional voice STT/TTS.
+- **Phase 10 — Local CLI Run Persistence (`cli_runs`)**: Persist `LocalGitCliOrchestrator` runs (`cli_runs` table) in Postgres so `agy` and `claude` runs survive local backend restarts cleanly, reconcile interrupted runs on startup, and allow follow-ups across restarts.
+- **Phase 11 — Codie Assistant Brain, Memory & Reminders**: Rebrand UI shell to **Codie**, add conversational intent router (`assistant_messages`, `reminders`, `memories`), proactive FCM plan reminders & briefings, and optional voice STT/TTS.
 - **Phase 12 — Docs & Diagrams (`artifacts`)**: Generate Markdown docs and Mermaid/SVG architecture diagrams viewable in Flutter with optional one-tap export/commit to connected GitHub repos.
 - **Phase 13 — Email & Calendar Connectors**: Summarize unread inbox mail (`imapflow` + App Password or Gmail OAuth) and sync Google Calendar schedules; draft replies with mandatory human tap-to-confirm gating.
 - **Phase 14 — WhatsApp Catch-up & Busy Digest**: Capture incoming WhatsApp notifications safely on Android via `NotificationListenerService` (`POST /inbox/ingest/notification`, zero WhatsApp ToS/ban risk) or optional isolated `Baileys` VPS bridge with prompt-injection isolation and manual send approval.
+- **Phase 15 — TierHive VPS Deployment & Release APK *(Postponed to Later)***: Host `apps/backend` on TierHive Maximum (4 GB RAM, 50 GB NVMe, PM2, Caddy HTTPS/`wss://`), configure remote OAuth callbacks, and build the signed release Android APK.
