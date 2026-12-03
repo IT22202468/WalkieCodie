@@ -41,6 +41,84 @@ const TERMINAL_STATUSES: ReadonlySet<TaskStatus> = new Set([
   'cancelled',
 ]);
 
+const RETRYABLE_STATUSES: ReadonlySet<TaskStatus> = new Set([
+  'failed',
+  'timed_out',
+  'cancelled',
+]);
+
+async function launchAndPersistTask(params: {
+  deps: TasksRoutesDeps;
+  request: FastifyRequest;
+  reply: FastifyReply;
+  userId: string;
+  repoId: string;
+  prompt: string;
+  providerId: ProviderId;
+  baseBranch?: string;
+}) {
+  const { deps, request, reply, userId, repoId, prompt, providerId, baseBranch } = params;
+
+  const repo = await deps.store.findRepoByIdForUser(repoId, userId);
+  if (!repo) {
+    return reply.notFound('Repository not found or not connected to your account');
+  }
+
+  const encryptedSecret = await deps.store.getEncryptedUserCredential(
+    userId,
+    providerId
+  );
+  if (!encryptedSecret) {
+    return reply.badRequest(
+      `No credentials configured for ${providerId}. Connect your PAT/API key first.`
+    );
+  }
+
+  let providerTaskId: string;
+  const resolvedBranch = baseBranch?.trim() || repo.defaultBranch;
+
+  try {
+    const token = decryptSecret(encryptedSecret, deps.credentialEncryptionKey);
+    const encryptedGithubToken =
+      providerId === 'github_copilot'
+        ? null
+        : await deps.store.getEncryptedGithubToken(userId);
+    const repoAccessToken = encryptedGithubToken
+      ? decryptSecret(encryptedGithubToken, deps.credentialEncryptionKey)
+      : undefined;
+    const provider = deps.getProvider(providerId);
+    const created = await provider.createTask({
+      repoFullName: repo.fullName,
+      baseBranch: resolvedBranch,
+      prompt,
+      userCredentials: {
+        provider: providerId,
+        token,
+      },
+      ...(repoAccessToken ? { repoAccessToken } : {}),
+    });
+    providerTaskId = created.providerTaskId;
+  } catch (err) {
+    request.log.error(err, 'Failed to create task on provider');
+    const message =
+      err instanceof Error ? err.message : 'Failed to create task with provider';
+    return reply.badGateway(message);
+  }
+
+  const saved = await deps.store.createTaskWithEvent({
+    repoId: repo.id,
+    userId,
+    provider: providerId,
+    providerTaskId,
+    status: 'queued',
+    prompt,
+    baseBranch: resolvedBranch,
+    repoFullName: repo.fullName,
+  });
+
+  return reply.code(201).send(saved);
+}
+
 async function loadOwnedTask(
   request: FastifyRequest<{ Params: { id: string } }>,
   reply: FastifyReply,
@@ -131,58 +209,50 @@ export async function registerTasksRoutes(
     }
 
     const { repoId, prompt, provider: providerId, baseBranch } = parsed.data;
-
-    const repo = await deps.store.findRepoByIdForUser(repoId, userId);
-    if (!repo) {
-      return reply.notFound('Repository not found or not connected to your account');
-    }
-
-    const encryptedSecret = await deps.store.getEncryptedUserCredential(
+    return launchAndPersistTask({
+      deps,
+      request,
+      reply,
       userId,
-      providerId
-    );
-    if (!encryptedSecret) {
-      return reply.badRequest(
-        `No credentials configured for ${providerId}. Connect your PAT/API key first.`
-      );
-    }
-
-    let providerTaskId: string;
-    const resolvedBranch = baseBranch?.trim() || repo.defaultBranch;
-
-    try {
-      const token = decryptSecret(encryptedSecret, deps.credentialEncryptionKey);
-      const provider = deps.getProvider(providerId);
-      const created = await provider.createTask({
-        repoFullName: repo.fullName,
-        baseBranch: resolvedBranch,
-        prompt,
-        userCredentials: {
-          provider: providerId,
-          token,
-        },
-      });
-      providerTaskId = created.providerTaskId;
-    } catch (err) {
-      request.log.error(err, 'Failed to create task on provider');
-      const message =
-        err instanceof Error ? err.message : 'Failed to create task with provider';
-      return reply.badGateway(message);
-    }
-
-    const saved = await deps.store.createTaskWithEvent({
-      repoId: repo.id,
-      userId,
-      provider: providerId,
-      providerTaskId,
-      status: 'queued',
+      repoId,
       prompt,
-      baseBranch: resolvedBranch,
-      repoFullName: repo.fullName,
+      providerId,
+      baseBranch,
     });
-
-    return reply.code(201).send(saved);
   });
+
+  app.post<{ Params: { id: string } }>(
+    '/tasks/:id/retry',
+    { preHandler: deps.authenticate },
+    async (request, reply) => {
+      const ctx = await loadOwnedTask(request, reply, deps.store);
+      if (!ctx) return;
+
+      const { userId, detail } = ctx;
+      if (!RETRYABLE_STATUSES.has(detail.task.status)) {
+        return reply.badRequest(
+          `Only failed, timed_out, or cancelled tasks can be retried (current status: ${detail.task.status})`
+        );
+      }
+
+      const submitEvent = detail.events.find((e) => e.type === 'prompt_submitted');
+      const baseBranch =
+        typeof submitEvent?.payload?.baseBranch === 'string'
+          ? submitEvent.payload.baseBranch
+          : undefined;
+
+      return launchAndPersistTask({
+        deps,
+        request,
+        reply,
+        userId,
+        repoId: detail.task.repoId,
+        prompt: detail.task.prompt,
+        providerId: detail.task.provider,
+        baseBranch,
+      });
+    }
+  );
 
   app.post<{ Params: { id: string } }>(
     '/tasks/:id/sync',

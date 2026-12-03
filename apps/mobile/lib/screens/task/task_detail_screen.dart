@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../models/task_event_model.dart';
 import '../../models/task_model.dart';
 import '../../providers/api_provider.dart';
+import '../../providers/credentials_provider.dart';
 import '../../providers/tasks_provider.dart';
 import '../../widgets/activity_feed.dart';
 import '../../widgets/diff_viewer.dart';
+import '../../widgets/provider_badge.dart';
 import '../../widgets/task_status_chip.dart';
 
 class TaskDetailScreen extends ConsumerStatefulWidget {
@@ -107,6 +110,46 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
         status == TaskStatus.failed ||
         status == TaskStatus.timedOut ||
         status == TaskStatus.cancelled;
+  }
+
+  bool _isRetryable(TaskStatus status) {
+    return status == TaskStatus.failed ||
+        status == TaskStatus.timedOut ||
+        status == TaskStatus.cancelled;
+  }
+
+  String? _extractFailureMessage(List<TaskEventModel> events) {
+    for (final event in events.reversed) {
+      if (event.type == 'error') {
+        final msg = event.payload['message']?.toString().trim();
+        if (msg != null && msg.isNotEmpty) return msg;
+      }
+      if (event.type == 'status_change' && event.payload['to'] == 'failed') {
+        final direct =
+            (event.payload['message'] ?? event.payload['note'])?.toString().trim();
+        if (direct != null && direct.isNotEmpty) return direct;
+        final log = event.payload['activityLog'];
+        if (log is List) {
+          for (final entry in log.reversed) {
+            if (entry is Map && entry['type'] == 'error') {
+              final msg = entry['message']?.toString().trim();
+              if (msg != null && msg.isNotEmpty) return msg;
+            }
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  Future<void> _handleRetry(TaskModel task) async {
+    final retried = await ref.read(taskActionProvider.notifier).retry(task.id);
+    if (retried != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Task retried — launching new run...')),
+      );
+      context.pushReplacement('/task/${retried.id}');
+    }
   }
 
   Future<void> _handleApprove(TaskModel task) async {
@@ -336,6 +379,9 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
           final task = detail.task;
           final actionState = ref.watch(taskActionProvider);
           final isTerminal = _isTerminal(task.status);
+          final isRetryable = _isRetryable(task.status);
+          final failureMessage =
+              isRetryable ? _extractFailureMessage(detail.events) : null;
           return RefreshIndicator(
             onRefresh: _syncNow,
             child: ListView(
@@ -355,10 +401,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             TaskStatusChip(status: task.status),
-                            Chip(
-                              label: Text(task.provider),
-                              backgroundColor: Colors.blue.withValues(alpha: 0.1),
-                            ),
+                            ProviderBadge(provider: task.provider),
                           ],
                         ),
                         const SizedBox(height: 12),
@@ -435,7 +478,9 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                   task.prUrl != null ? 'Approve & Merge' : 'Approve',
                                 ),
                               ),
-                              if (task.prUrl != null)
+                              if (task.prUrl != null ||
+                                  task.provider == claudeRoutineProviderId ||
+                                  task.provider == geminiAntigravityProviderId)
                                 FilledButton.tonalIcon(
                                   onPressed: actionState.isRunning
                                       ? null
@@ -458,6 +503,66 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                 ),
                               ),
                             ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+                if (isRetryable) ...[
+                  const SizedBox(height: 12),
+                  Card(
+                    elevation: 1,
+                    color: Colors.red.withValues(alpha: 0.06),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(color: Colors.red.withValues(alpha: 0.25)),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (failureMessage != null) ...[
+                            Text(
+                              failureMessage,
+                              style: const TextStyle(
+                                color: Colors.red,
+                                fontSize: 13,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                          ],
+                          if (actionState.errorMessage != null) ...[
+                            Text(
+                              actionState.errorMessage!,
+                              style: const TextStyle(
+                                color: Colors.red,
+                                fontSize: 13,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                          ],
+                          FilledButton.icon(
+                            onPressed: actionState.isRunning
+                                ? null
+                                : () => _handleRetry(task),
+                            icon: actionState.isRunning &&
+                                    actionState.activeAction == 'retry'
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.replay),
+                            label: Text(
+                              actionState.isRunning &&
+                                      actionState.activeAction == 'retry'
+                                  ? 'Retrying Task...'
+                                  : 'Retry Task',
+                            ),
                           ),
                         ],
                       ),

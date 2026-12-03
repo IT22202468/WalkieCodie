@@ -10,6 +10,7 @@ export interface CreateTaskInput {
   baseBranch: string;
   prompt: string;
   userCredentials: ProviderCredentials;
+  repoAccessToken?: string;
 }
 
 export interface TaskStatusResult {

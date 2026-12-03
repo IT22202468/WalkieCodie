@@ -1,6 +1,10 @@
 import { z } from 'zod';
 
-export const ProviderIdSchema = z.enum(['github_copilot', 'claude_routine']);
+export const ProviderIdSchema = z.enum([
+  'github_copilot',
+  'claude_routine',
+  'gemini_antigravity',
+]);
 export type ProviderId = z.infer<typeof ProviderIdSchema>;
 
 export const ProviderCredentialsSchema = z.object({

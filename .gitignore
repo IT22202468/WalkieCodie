@@ -17,6 +17,10 @@ build/
 .env.*.local
 *.pem
 *.key
+firebase-service-account.json
+*firebase-adminsdk*.json
+apps/mobile/android/app/google-services.json
+apps/mobile/ios/Runner/GoogleService-Info.plist
 
 # Drizzle
 drizzle/meta/

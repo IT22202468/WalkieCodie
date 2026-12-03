@@ -17,10 +17,13 @@ import 'package:mobile/providers/credentials_provider.dart';
 import 'package:mobile/providers/repos_provider.dart';
 import 'package:mobile/providers/tasks_provider.dart';
 import 'package:mobile/providers/usage_provider.dart';
+import 'package:mobile/screens/auth/connect_claude_screen.dart';
 import 'package:mobile/screens/auth/connect_copilot_screen.dart';
+import 'package:mobile/screens/auth/connect_gemini_screen.dart';
 import 'package:mobile/screens/dashboard/repos_screen.dart';
 import 'package:mobile/screens/dashboard/usage_screen.dart';
 import 'package:mobile/screens/task/task_detail_screen.dart';
+import 'package:mobile/widgets/prompt_input.dart';
 
 class _TestAuthNotifier extends AuthNotifier {
   final AuthState _initial;
@@ -372,5 +375,169 @@ void main() {
     expect(find.text('24 requests used'), findsOneWidget);
     expect(find.text('Completed'), findsOneWidget);
     expect(find.text('Awaiting Review'), findsOneWidget);
+  });
+
+  testWidgets('ConnectClaudeScreen displays API key and routine onboarding form', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          credentialsProvider.overrideWith((ref) async => const []),
+        ],
+        child: const MaterialApp(home: ConnectClaudeScreen()),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+
+    expect(find.text('Connect Claude Code'), findsOneWidget);
+    expect(find.text('Anthropic API Key'), findsAtLeastNWidgets(1));
+    expect(find.text('Routine Trigger'), findsOneWidget);
+    expect(find.text('Save & Connect Claude'), findsOneWidget);
+
+    await tester.tap(find.text('Routine Trigger'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Claude Routine Trigger ID'), findsOneWidget);
+    expect(find.text('Routine Bearer Token'), findsOneWidget);
+  });
+
+  testWidgets('ConnectGeminiScreen displays Google AI Pro Antigravity setup', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          credentialsProvider.overrideWith((ref) async => const []),
+        ],
+        child: const MaterialApp(home: ConnectGeminiScreen()),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+
+    expect(find.text('Connect Gemini (AI Pro)'), findsOneWidget);
+    expect(find.text('Uses Your Google AI Pro Account'), findsOneWidget);
+    expect(find.text('Antigravity Gemini Model'), findsOneWidget);
+    expect(find.text('Enable Gemini (Google AI Pro)'), findsOneWidget);
+  });
+
+  testWidgets('PromptInputCard provider picker switches across Copilot, Claude, and Gemini', (
+    WidgetTester tester,
+  ) async {
+    final mockRepo = RepoModel(
+      id: 'repo-1',
+      userId: 'user-1',
+      githubRepoId: '991',
+      fullName: 'octocat/walkie-codie',
+      defaultBranch: 'main',
+      createdAt: DateTime.parse('2026-12-01T00:00:00Z'),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          credentialsProvider.overrideWith(
+            (ref) async => [
+              CredentialSummaryModel(
+                id: 'cred-1',
+                provider: 'github_copilot',
+                createdAt: DateTime.parse('2026-12-02T00:00:00Z'),
+              ),
+              CredentialSummaryModel(
+                id: 'cred-2',
+                provider: 'claude_routine',
+                createdAt: DateTime.parse('2026-12-03T00:00:00Z'),
+              ),
+              CredentialSummaryModel(
+                id: 'cred-3',
+                provider: 'gemini_antigravity',
+                createdAt: DateTime.parse('2026-12-03T00:00:00Z'),
+              ),
+            ],
+          ),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: Padding(
+              padding: const EdgeInsets.all(16.0),
+              child: PromptInputCard(connectedRepos: [mockRepo]),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+
+    expect(find.text('Copilot'), findsOneWidget);
+    expect(find.text('Claude'), findsOneWidget);
+    expect(find.text('Gemini'), findsOneWidget);
+    expect(find.text('Send to Copilot'), findsOneWidget);
+
+    await tester.tap(find.text('Claude'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Send to Claude'), findsOneWidget);
+
+    await tester.tap(find.text('Gemini'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Send to Gemini'), findsOneWidget);
+  });
+
+  testWidgets('TaskDetailScreen shows error reason and Retry Task button when failed', (
+    WidgetTester tester,
+  ) async {
+    final failedTask = TaskModel(
+      id: 'task-failed-1',
+      repoId: 'repo-1',
+      userId: 'user-1',
+      provider: 'gemini_antigravity',
+      providerTaskId: 'agy_fail_123',
+      status: TaskStatus.failed,
+      prompt: 'Fix header comment',
+      repoFullName: 'octocat/walkie-codie',
+      createdAt: DateTime.parse('2026-12-03T00:00:00Z'),
+      updatedAt: DateTime.parse('2026-12-03T00:01:00Z'),
+    );
+    final events = [
+      TaskEventModel(
+        id: 'evt-f1',
+        taskId: 'task-failed-1',
+        type: 'status_change',
+        payload: {
+          'from': 'queued',
+          'to': 'failed',
+          'activityLog': [
+            {'type': 'error', 'message': 'Antigravity CLI exited cleanly with test error'},
+          ],
+        },
+        createdAt: DateTime.parse('2026-12-03T00:01:00Z'),
+      ),
+    ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          taskWebSocketStreamProvider('task-failed-1').overrideWith(
+            (ref) => const Stream<Map<String, dynamic>>.empty(),
+          ),
+          taskDetailProvider('task-failed-1').overrideWith(
+            (ref) async => TaskDetailData(task: failedTask, events: events),
+          ),
+        ],
+        child: const MaterialApp(home: TaskDetailScreen(taskId: 'task-failed-1')),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+
+    expect(find.text('Retry Task'), findsOneWidget);
+    expect(
+      find.text('Antigravity CLI exited cleanly with test error'),
+      findsAtLeastNWidgets(1),
+    );
   });
 }

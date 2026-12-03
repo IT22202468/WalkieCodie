@@ -60,6 +60,26 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   await app.register(sensible);
   await app.register(websocket);
 
+  // Allow clients (e.g. Dio) to send empty body with Content-Type: application/json
+  app.addContentTypeParser(
+    'application/json',
+    { parseAs: 'string' },
+    (_request, body, done) => {
+      const text = typeof body === 'string' ? body.trim() : '';
+      if (!text) {
+        done(null, {});
+        return;
+      }
+      try {
+        done(null, JSON.parse(text));
+      } catch (err) {
+        const parseErr = err instanceof Error ? err : new Error('Invalid JSON');
+        (parseErr as Error & { statusCode?: number }).statusCode = 400;
+        done(parseErr, undefined);
+      }
+    }
+  );
+
   const jwtSecret = options.config?.jwtSecret ?? env.JWT_SECRET;
   const credentialEncryptionKey =
     options.config?.credentialEncryptionKey ?? env.CREDENTIAL_ENCRYPTION_KEY;

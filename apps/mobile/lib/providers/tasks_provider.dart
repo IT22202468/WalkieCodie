@@ -176,6 +176,19 @@ class TaskActionNotifier extends Notifier<TaskActionState> {
       return (ok: false, warning: null);
     }
   }
+
+  Future<TaskModel?> retry(String taskId) async {
+    state = const TaskActionState(isRunning: true, activeAction: 'retry');
+    try {
+      final created = await ref.read(apiClientProvider).retryTask(taskId);
+      ref.invalidate(tasksProvider);
+      state = const TaskActionState();
+      return created;
+    } catch (err) {
+      state = TaskActionState(errorMessage: _extractError(err));
+      return null;
+    }
+  }
 }
 
 final taskActionProvider = NotifierProvider<TaskActionNotifier, TaskActionState>(

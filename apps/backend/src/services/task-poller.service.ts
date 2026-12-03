@@ -140,15 +140,31 @@ export class TaskPoller {
       }
 
       if (statusChanged) {
+        const errorEntries =
+          result.activityLog?.filter((entry) => entry.type === 'error') ?? [];
+        const latestMessage =
+          errorEntries.at(-1)?.message ??
+          result.activityLog?.at(-1)?.message;
+
         events.push({
           type: 'status_change',
           payload: {
             from: task.status,
             to: result.status,
             ...(result.prUrl ? { prUrl: result.prUrl } : {}),
+            ...(latestMessage ? { message: latestMessage } : {}),
             ...(result.activityLog ? { activityLog: result.activityLog } : {}),
           },
         });
+
+        if (result.status === 'failed' && errorEntries.length > 0) {
+          events.push({
+            type: 'error',
+            payload: {
+              message: errorEntries[errorEntries.length - 1].message,
+            },
+          });
+        }
       }
 
       const updated = await this.store.updateTaskFromPoll({

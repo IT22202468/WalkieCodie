@@ -6,6 +6,34 @@ import '../providers/credentials_provider.dart';
 import '../providers/repos_provider.dart';
 import '../providers/tasks_provider.dart';
 
+class _SelectedProviderNotifier extends Notifier<String> {
+  @override
+  String build() => githubCopilotProviderId;
+
+  void select(String providerId) => state = providerId;
+}
+
+final selectedProviderProvider =
+    NotifierProvider<_SelectedProviderNotifier, String>(
+  _SelectedProviderNotifier.new,
+);
+
+class _ProviderUiMeta {
+  final String displayName;
+  final String connectRoute;
+  final String connectCta;
+  final String setupHint;
+  final bool isConnected;
+
+  const _ProviderUiMeta({
+    required this.displayName,
+    required this.connectRoute,
+    required this.connectCta,
+    required this.setupHint,
+    required this.isConnected,
+  });
+}
+
 class PromptInputCard extends ConsumerStatefulWidget {
   final List<RepoModel> connectedRepos;
 
@@ -27,11 +55,53 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
     super.dispose();
   }
 
-  Future<void> _submit(RepoModel activeRepo) async {
+  _ProviderUiMeta _metaFor(
+    String providerId, {
+    required bool hasCopilot,
+    required bool hasClaude,
+    required bool hasGemini,
+  }) {
+    switch (providerId) {
+      case claudeRoutineProviderId:
+        return _ProviderUiMeta(
+          displayName: 'Claude',
+          connectRoute: '/connect-claude',
+          connectCta: 'Connect Claude Code',
+          setupHint:
+              'Connect your Anthropic API key (or Routine trigger) to launch Claude cloud coding tasks.',
+          isConnected: hasClaude,
+        );
+      case geminiAntigravityProviderId:
+        return _ProviderUiMeta(
+          displayName: 'Gemini',
+          connectRoute: '/connect-gemini',
+          connectCta: 'Enable Gemini (AI Pro)',
+          setupHint:
+              'Enable Google Gemini via Antigravity CLI (using your Google AI Pro account) to launch coding tasks.',
+          isConnected: hasGemini,
+        );
+      case githubCopilotProviderId:
+      default:
+        return _ProviderUiMeta(
+          displayName: 'Copilot',
+          connectRoute: '/connect-copilot',
+          connectCta: 'Connect GitHub Copilot',
+          setupHint:
+              'Connect your GitHub Copilot PAT to launch remote coding tasks.',
+          isConnected: hasCopilot,
+        );
+    }
+  }
+
+  Future<void> _submit(
+    RepoModel activeRepo,
+    String selectedProvider,
+    _ProviderUiMeta meta,
+  ) async {
     final prompt = _promptController.text.trim();
     if (prompt.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter a prompt for Copilot first.')),
+        SnackBar(content: Text('Enter a prompt for ${meta.displayName} first.')),
       );
       return;
     }
@@ -39,7 +109,7 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
     final created = await ref.read(createTaskProvider.notifier).submitTask(
           repoId: activeRepo.id,
           prompt: prompt,
-          provider: githubCopilotProviderId,
+          provider: selectedProvider,
           baseBranch: activeRepo.defaultBranch,
         );
 
@@ -51,9 +121,19 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
 
   @override
   Widget build(BuildContext context) {
+    final selectedProvider = ref.watch(selectedProviderProvider);
     final hasCopilot = ref.watch(hasCopilotCredentialProvider);
+    final hasClaude = ref.watch(hasClaudeCredentialProvider);
+    final hasGemini = ref.watch(hasGeminiCredentialProvider);
     final selectedRepo = ref.watch(selectedRepoProvider);
     final createState = ref.watch(createTaskProvider);
+
+    final meta = _metaFor(
+      selectedProvider,
+      hasCopilot: hasCopilot,
+      hasClaude: hasClaude,
+      hasGemini: hasGemini,
+    );
 
     final activeRepo = selectedRepo ??
         (widget.connectedRepos.isNotEmpty ? widget.connectedRepos.first : null);
@@ -66,36 +146,58 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text(
-                  'New Agent Task',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-                Chip(
-                  avatar: const Icon(Icons.code, size: 16),
-                  label: const Text('Copilot'),
-                  backgroundColor: Colors.blue.withValues(alpha: 0.1),
-                ),
-              ],
+            const Text(
+              'New Agent Task',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
-            const SizedBox(height: 8),
-            if (!hasCopilot) ...[
-              const Text(
-                'Connect your GitHub Copilot PAT to launch remote coding tasks.',
-                style: TextStyle(color: Colors.grey),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<String>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment<String>(
+                    value: githubCopilotProviderId,
+                    icon: Icon(Icons.code, size: 16),
+                    label: Text('Copilot'),
+                  ),
+                  ButtonSegment<String>(
+                    value: claudeRoutineProviderId,
+                    icon: Icon(Icons.auto_awesome, size: 16),
+                    label: Text('Claude'),
+                  ),
+                  ButtonSegment<String>(
+                    value: geminiAntigravityProviderId,
+                    icon: Icon(Icons.diamond_outlined, size: 16),
+                    label: Text('Gemini'),
+                  ),
+                ],
+                selected: {selectedProvider},
+                onSelectionChanged: createState.isSubmitting
+                    ? null
+                    : (selection) {
+                        ref
+                            .read(selectedProviderProvider.notifier)
+                            .select(selection.first);
+                      },
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (!meta.isConnected) ...[
+              Text(
+                meta.setupHint,
+                style: const TextStyle(color: Colors.grey),
               ),
               const SizedBox(height: 12),
               FilledButton.icon(
-                onPressed: () => context.push('/connect-copilot'),
+                onPressed: () => context.push(meta.connectRoute),
                 icon: const Icon(Icons.key),
-                label: const Text('Connect GitHub Copilot'),
+                label: Text(meta.connectCta),
               ),
             ] else if (activeRepo == null) ...[
-              const Text(
-                'Select a repository first so Copilot knows where to work.',
-                style: TextStyle(color: Colors.grey),
+              Text(
+                'Select a repository first so ${meta.displayName} knows where to work.',
+                style: const TextStyle(color: Colors.grey),
               ),
               const SizedBox(height: 12),
               FilledButton.icon(
@@ -106,7 +208,11 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
             ] else ...[
               Row(
                 children: [
-                  const Icon(Icons.book_outlined, size: 16, color: Colors.blueAccent),
+                  const Icon(
+                    Icons.book_outlined,
+                    size: 16,
+                    color: Colors.blueAccent,
+                  ),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
@@ -128,7 +234,8 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
                 maxLines: 6,
                 enabled: !createState.isSubmitting,
                 decoration: InputDecoration(
-                  hintText: 'Describe the bugfix, feature, or refactor...',
+                  hintText:
+                      'Describe the bugfix, feature, or refactor for ${meta.displayName}...',
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
@@ -142,7 +249,8 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
                   decoration: BoxDecoration(
                     color: Colors.red.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.red.withValues(alpha: 0.3)),
+                    border:
+                        Border.all(color: Colors.red.withValues(alpha: 0.3)),
                   ),
                   child: Text(
                     createState.errorMessage!,
@@ -152,8 +260,9 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
               ],
               const SizedBox(height: 12),
               FilledButton.icon(
-                onPressed:
-                    createState.isSubmitting ? null : () => _submit(activeRepo),
+                onPressed: createState.isSubmitting
+                    ? null
+                    : () => _submit(activeRepo, selectedProvider, meta),
                 icon: createState.isSubmitting
                     ? const SizedBox(
                         width: 18,
@@ -162,7 +271,9 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
                       )
                     : const Icon(Icons.send),
                 label: Text(
-                  createState.isSubmitting ? 'Launching Task...' : 'Send to Copilot',
+                  createState.isSubmitting
+                      ? 'Launching Task...'
+                      : 'Send to ${meta.displayName}',
                 ),
                 style: FilledButton.styleFrom(
                   minimumSize: const Size(double.infinity, 46),

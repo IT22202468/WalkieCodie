@@ -7,6 +7,7 @@ import '../../providers/credentials_provider.dart';
 import '../../providers/repos_provider.dart';
 import '../../providers/tasks_provider.dart';
 import '../../widgets/prompt_input.dart';
+import '../../widgets/provider_badge.dart';
 import '../../widgets/task_status_chip.dart';
 
 class DashboardScreen extends ConsumerWidget {
@@ -19,6 +20,8 @@ class DashboardScreen extends ConsumerWidget {
     final connectedReposAsync = ref.watch(connectedReposProvider);
     final selectedRepo = ref.watch(selectedRepoProvider);
     final hasCopilot = ref.watch(hasCopilotCredentialProvider);
+    final hasClaude = ref.watch(hasClaudeCredentialProvider);
+    final hasGemini = ref.watch(hasGeminiCredentialProvider);
     final tasksAsync = ref.watch(tasksProvider);
 
     if (authState.status == AuthStatus.initial) {
@@ -131,7 +134,7 @@ class DashboardScreen extends ConsumerWidget {
                       data: (tasks) {
                         if (tasks.isEmpty) {
                           return const Text(
-                            'No tasks yet. Submit a prompt above to start a Copilot coding agent task.',
+                            'No tasks yet. Submit a prompt above to start a coding agent task.',
                             style: TextStyle(color: Colors.grey),
                           );
                         }
@@ -153,6 +156,10 @@ class DashboardScreen extends ConsumerWidget {
                                   crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
                                     TaskStatusChip(status: task.status),
+                                    ProviderBadge(
+                                      provider: task.provider,
+                                      compact: true,
+                                    ),
                                     if (task.repoFullName != null)
                                       Text(
                                         task.repoFullName!,
@@ -385,11 +392,37 @@ class DashboardScreen extends ConsumerWidget {
                 child: Icon(Icons.auto_awesome, color: Colors.white),
               ),
               title: const Text('Claude Code Routines'),
-              subtitle: const Text('Phase 8 expansion target'),
-              trailing: Chip(
-                label: const Text('Phase 8'),
-                backgroundColor: Colors.grey.withValues(alpha: 0.1),
+              subtitle: Text(
+                hasClaude
+                    ? 'Anthropic API key / routine configured'
+                    : 'Tap to connect your Anthropic API key',
               ),
+              trailing: Chip(
+                label: Text(hasClaude ? 'Connected' : 'Setup'),
+                backgroundColor: hasClaude
+                    ? Colors.green.withValues(alpha: 0.15)
+                    : Colors.orange.withValues(alpha: 0.15),
+              ),
+              onTap: () => context.push('/connect-claude'),
+            ),
+            ListTile(
+              leading: const CircleAvatar(
+                backgroundColor: Color(0xFF7C3AED),
+                child: Icon(Icons.diamond_outlined, color: Colors.white),
+              ),
+              title: const Text('Google Gemini (Antigravity)'),
+              subtitle: Text(
+                hasGemini
+                    ? 'Google AI Pro (agy CLI) active'
+                    : 'Tap to enable with your Google AI Pro account',
+              ),
+              trailing: Chip(
+                label: Text(hasGemini ? 'Connected' : 'Setup'),
+                backgroundColor: hasGemini
+                    ? Colors.green.withValues(alpha: 0.15)
+                    : Colors.orange.withValues(alpha: 0.15),
+              ),
+              onTap: () => context.push('/connect-gemini'),
             ),
           ],
         ),

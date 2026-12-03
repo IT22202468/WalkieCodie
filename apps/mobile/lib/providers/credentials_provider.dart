@@ -5,6 +5,8 @@ import 'api_provider.dart';
 import 'auth_provider.dart';
 
 const String githubCopilotProviderId = 'github_copilot';
+const String claudeRoutineProviderId = 'claude_routine';
+const String geminiAntigravityProviderId = 'gemini_antigravity';
 
 final credentialsProvider = FutureProvider<List<CredentialSummaryModel>>((ref) async {
   final auth = ref.watch(authStateProvider);
@@ -15,11 +17,34 @@ final credentialsProvider = FutureProvider<List<CredentialSummaryModel>>((ref) a
   return client.getCredentials();
 });
 
-final hasCopilotCredentialProvider = Provider<bool>((ref) {
-  final credsAsync = ref.watch(credentialsProvider);
+bool _hasProviderCredential(
+  AsyncValue<List<CredentialSummaryModel>> credsAsync,
+  String providerId,
+) {
   return credsAsync.maybeWhen(
-    data: (creds) => creds.any((c) => c.provider == githubCopilotProviderId),
+    data: (creds) => creds.any((c) => c.provider == providerId),
     orElse: () => false,
+  );
+}
+
+final hasCopilotCredentialProvider = Provider<bool>((ref) {
+  return _hasProviderCredential(
+    ref.watch(credentialsProvider),
+    githubCopilotProviderId,
+  );
+});
+
+final hasClaudeCredentialProvider = Provider<bool>((ref) {
+  return _hasProviderCredential(
+    ref.watch(credentialsProvider),
+    claudeRoutineProviderId,
+  );
+});
+
+final hasGeminiCredentialProvider = Provider<bool>((ref) {
+  return _hasProviderCredential(
+    ref.watch(credentialsProvider),
+    geminiAntigravityProviderId,
   );
 });
 
@@ -37,23 +62,28 @@ class CredentialActionsNotifier extends Notifier<CredentialFormState> {
   @override
   CredentialFormState build() => const CredentialFormState();
 
-  Future<bool> saveCopilotPat(String pat) async {
+  Future<bool> saveCredential({
+    required String provider,
+    required String secret,
+    String fallbackError = 'Failed to save credential',
+  }) async {
     state = const CredentialFormState(isSubmitting: true);
     try {
       final client = ref.read(apiClientProvider);
       await client.storeCredential(
-        provider: githubCopilotProviderId,
-        secret: pat.trim(),
+        provider: provider,
+        secret: secret.trim(),
       );
       ref.invalidate(credentialsProvider);
       state = const CredentialFormState(isSubmitting: false);
       return true;
     } on DioException catch (err) {
       final data = err.response?.data;
-      final serverMsg = data is Map<String, dynamic> ? data['message'] as String? : null;
+      final serverMsg =
+          data is Map<String, dynamic> ? data['message'] as String? : null;
       state = CredentialFormState(
         isSubmitting: false,
-        errorMessage: serverMsg ?? err.message ?? 'Failed to save PAT',
+        errorMessage: serverMsg ?? err.message ?? fallbackError,
       );
       return false;
     } catch (err) {
@@ -65,11 +95,11 @@ class CredentialActionsNotifier extends Notifier<CredentialFormState> {
     }
   }
 
-  Future<bool> disconnectCopilotPat() async {
+  Future<bool> disconnectCredential(String provider) async {
     state = const CredentialFormState(isSubmitting: true);
     try {
       final client = ref.read(apiClientProvider);
-      await client.deleteCredential(githubCopilotProviderId);
+      await client.deleteCredential(provider);
       ref.invalidate(credentialsProvider);
       state = const CredentialFormState(isSubmitting: false);
       return true;
@@ -81,6 +111,33 @@ class CredentialActionsNotifier extends Notifier<CredentialFormState> {
       return false;
     }
   }
+
+  Future<bool> saveCopilotPat(String pat) => saveCredential(
+        provider: githubCopilotProviderId,
+        secret: pat,
+        fallbackError: 'Failed to save PAT',
+      );
+
+  Future<bool> disconnectCopilotPat() =>
+      disconnectCredential(githubCopilotProviderId);
+
+  Future<bool> saveClaudeCredential(String secret) => saveCredential(
+        provider: claudeRoutineProviderId,
+        secret: secret,
+        fallbackError: 'Failed to save Claude credential',
+      );
+
+  Future<bool> disconnectClaudeCredential() =>
+      disconnectCredential(claudeRoutineProviderId);
+
+  Future<bool> saveGeminiConfig(String configJsonOrKey) => saveCredential(
+        provider: geminiAntigravityProviderId,
+        secret: configJsonOrKey,
+        fallbackError: 'Failed to enable Gemini Antigravity runner',
+      );
+
+  Future<bool> disconnectGemini() =>
+      disconnectCredential(geminiAntigravityProviderId);
 }
 
 final credentialActionsProvider =

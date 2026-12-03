@@ -2,7 +2,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../providers/auth_provider.dart';
+import '../screens/auth/connect_claude_screen.dart';
 import '../screens/auth/connect_copilot_screen.dart';
+import '../screens/auth/connect_gemini_screen.dart';
 import '../screens/auth/login_screen.dart';
 import '../screens/dashboard/dashboard_screen.dart';
 import '../screens/dashboard/repos_screen.dart';
@@ -54,6 +56,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/connect-copilot',
         builder: (context, state) => const ConnectCopilotScreen(),
+      ),
+      GoRoute(
+        path: '/connect-claude',
+        builder: (context, state) => const ConnectClaudeScreen(),
+      ),
+      GoRoute(
+        path: '/connect-gemini',
+        builder: (context, state) => const ConnectGeminiScreen(),
       ),
       GoRoute(
         path: '/task/:id',

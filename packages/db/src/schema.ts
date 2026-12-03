@@ -17,7 +17,7 @@ export const userCredentials = pgTable('user_credentials', {
   userId: uuid('user_id')
     .notNull()
     .references(() => users.id, { onDelete: 'cascade' }),
-  provider: text('provider').notNull(), // 'github_copilot' | 'claude_routine'
+  provider: text('provider').notNull(), // 'github_copilot' | 'claude_routine' | 'gemini_antigravity'
   encryptedSecret: text('encrypted_secret').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
@@ -43,7 +43,7 @@ export const tasks = pgTable('tasks', {
   userId: uuid('user_id')
     .notNull()
     .references(() => users.id, { onDelete: 'cascade' }),
-  provider: text('provider').notNull(), // 'github_copilot' | 'claude_routine'
+  provider: text('provider').notNull(), // 'github_copilot' | 'claude_routine' | 'gemini_antigravity'
   providerTaskId: text('provider_task_id').notNull(),
   status: text('status').notNull(), // queued | in_progress | awaiting_review | completed | failed | timed_out | cancelled
   prompt: text('prompt').notNull(),

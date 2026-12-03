@@ -6,6 +6,36 @@ class ActivityFeed extends StatelessWidget {
 
   const ActivityFeed({super.key, required this.events});
 
+  String? _extractStatusSubtitle(Map<String, dynamic> p) {
+    final parts = <String>[];
+    if (p['prUrl'] != null) {
+      parts.add('PR: ${p['prUrl']}');
+    }
+
+    final directMessage =
+        (p['message'] ?? p['note'])?.toString().trim() ?? '';
+    if (directMessage.isNotEmpty) {
+      parts.add(directMessage);
+    } else if (p['activityLog'] is List) {
+      final log = (p['activityLog'] as List).whereType<Map>();
+      String? best;
+      for (final entry in log) {
+        final msg = entry['message']?.toString().trim() ?? '';
+        if (msg.isEmpty) continue;
+        if (entry['type'] == 'error') {
+          best = msg;
+        } else {
+          best ??= msg;
+        }
+      }
+      if (best != null) {
+        parts.add(best);
+      }
+    }
+
+    return parts.isEmpty ? null : parts.join('\n');
+  }
+
   (String title, String? subtitle, IconData icon, Color color) _describe(
     TaskEventModel event,
   ) {
@@ -19,11 +49,13 @@ class ActivityFeed extends StatelessWidget {
           Colors.blueAccent,
         );
       case 'status_change':
+        final toStatus = p['to']?.toString();
+        final isFailed = toStatus == 'failed';
         return (
-          'Status: ${p['from'] ?? '?'} → ${p['to'] ?? '?'}',
-          p['prUrl'] != null ? 'PR: ${p['prUrl']}' : null,
-          Icons.sync_alt,
-          Colors.indigo,
+          'Status: ${p['from'] ?? '?'} → ${toStatus ?? '?'}',
+          _extractStatusSubtitle(p),
+          isFailed ? Icons.error_outline : Icons.sync_alt,
+          isFailed ? Colors.red : Colors.indigo,
         );
       case 'pr_opened':
         return (

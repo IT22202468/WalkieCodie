@@ -1,4 +1,11 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import type { FastifyInstance, preHandlerHookHandler } from 'fastify';
+import {
+  parseAntigravityConfig,
+  parseClaudeCredential,
+  resolveAgyBinary,
+} from '@walkie-codie/providers';
 import {
   ProviderIdSchema,
   StoreCredentialBodySchema,
@@ -23,21 +30,55 @@ export async function defaultValidateCredential(
   provider: ProviderId,
   secret: string
 ): Promise<void> {
-  if (provider !== 'github_copilot') {
+  if (provider === 'github_copilot') {
+    const response = await fetch('https://api.github.com/octocat', {
+      method: 'GET',
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${secret}`,
+        'X-GitHub-Api-Version': '2026-03-10',
+      },
+    });
+
+    if (response.status === 401) {
+      throw new Error('GitHub rejected this PAT (401 Bad credentials).');
+    }
     return;
   }
 
-  const response = await fetch('https://api.github.com/octocat', {
-    method: 'GET',
-    headers: {
-      Accept: 'application/vnd.github+json',
-      Authorization: `Bearer ${secret}`,
-      'X-GitHub-Api-Version': '2026-03-10',
-    },
-  });
+  if (provider === 'claude_routine') {
+    const parsed = parseClaudeCredential(secret);
+    if (parsed.mode === 'routine_trigger') {
+      return;
+    }
 
-  if (response.status === 401) {
-    throw new Error('GitHub rejected this PAT (401 Bad credentials).');
+    const response = await fetch('https://api.anthropic.com/v1/models?limit=1', {
+      method: 'GET',
+      headers: {
+        'x-api-key': parsed.apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+    });
+
+    if (response.status === 401 || response.status === 403) {
+      throw new Error(`Anthropic rejected this API key (${response.status}).`);
+    }
+    return;
+  }
+
+  if (provider === 'gemini_antigravity') {
+    parseAntigravityConfig(secret);
+    const agyBin = await resolveAgyBinary();
+    const execFileAsync = promisify(execFile);
+    try {
+      await execFileAsync(agyBin, ['--help'], { timeout: 5000 });
+    } catch (err) {
+      throw new Error(
+        `Antigravity CLI ("${agyBin}") is not available or failed on the backend host: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+    }
   }
 }
 

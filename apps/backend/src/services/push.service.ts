@@ -82,7 +82,7 @@ export class FirebasePushSender implements PushSender {
     }
 
     const response = await this.messaging.sendEachForMulticast({
-      tokens: payload.tokens,
+      fids: payload.tokens,
       notification: {
         title: payload.title,
         body: payload.body,
@@ -95,7 +95,8 @@ export class FirebasePushSender implements PushSender {
       const code = res.error?.code;
       if (
         !res.success &&
-        (code === 'messaging/registration-token-not-registered' ||
+        (code === 'messaging/installation-id-not-registered' ||
+          code === 'messaging/registration-token-not-registered' ||
           code === 'messaging/invalid-registration-token')
       ) {
         invalidTokens.push(payload.tokens[idx]);

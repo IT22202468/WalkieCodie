@@ -164,7 +164,7 @@ class ApiClient {
   Future<({TaskModel task, List<TaskEventModel> events})> syncTask(
     String taskId,
   ) async {
-    final response = await dio.post('/tasks/$taskId/sync');
+    final response = await dio.post('/tasks/$taskId/sync', data: const {});
     final payload = response.data as Map<String, dynamic>;
     final task = TaskModel.fromJson(payload['task'] as Map<String, dynamic>);
     final eventList = (payload['events'] as List<dynamic>? ?? const [])
@@ -231,7 +231,7 @@ class ApiClient {
   Future<({TaskModel task, List<TaskEventModel> events, String? warning})> cancelTask(
     String taskId,
   ) async {
-    final response = await dio.post('/tasks/$taskId/cancel');
+    final response = await dio.post('/tasks/$taskId/cancel', data: const {});
     final payload = response.data as Map<String, dynamic>;
     final task = TaskModel.fromJson(payload['task'] as Map<String, dynamic>);
     final eventList = (payload['events'] as List<dynamic>? ?? const [])
@@ -239,6 +239,11 @@ class ApiClient {
         .toList();
     final warning = payload['warning'] as String?;
     return (task: task, events: eventList, warning: warning);
+  }
+
+  Future<TaskModel> retryTask(String taskId) async {
+    final response = await dio.post('/tasks/$taskId/retry', data: const {});
+    return TaskModel.fromJson(response.data as Map<String, dynamic>);
   }
 
   Future<void> registerPushToken({
