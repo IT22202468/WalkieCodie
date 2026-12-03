@@ -26,6 +26,10 @@ import {
   PushNotificationService,
   type PushSender,
 } from './services/push.service.js';
+import {
+  SlidingWindowRateLimiter,
+  type SlidingWindowRateLimiterOptions,
+} from './services/rate-limit.service.js';
 import { TaskPoller } from './services/task-poller.service.js';
 import { TaskStreamHub } from './services/task-stream.service.js';
 
@@ -37,6 +41,7 @@ export interface BuildAppOptions {
   pushSender?: PushSender;
   enablePoller?: boolean;
   pollerIntervalMs?: number;
+  taskCreateRateLimit?: SlidingWindowRateLimiterOptions | false;
   config?: {
     databaseUrl?: string;
     jwtSecret?: string;
@@ -103,6 +108,15 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   const pushService = new PushNotificationService(store, pushSender, app.log);
 
   const streamHub = new TaskStreamHub();
+  const taskRateLimiter =
+    options.taskCreateRateLimit === false
+      ? undefined
+      : new SlidingWindowRateLimiter(
+          options.taskCreateRateLimit ?? {
+            maxRequests: env.TASK_CREATE_RATE_LIMIT_MAX,
+            windowMs: env.TASK_CREATE_RATE_LIMIT_WINDOW_MS,
+          }
+        );
   const poller = new TaskPoller({
     store,
     getProvider: resolveProvider,
@@ -156,6 +170,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     poller,
     streamHub,
     pushService,
+    rateLimiter: taskRateLimiter,
     authenticate,
     jwtSecret,
     credentialEncryptionKey,

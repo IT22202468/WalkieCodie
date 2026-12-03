@@ -377,7 +377,7 @@ void main() {
     expect(find.text('Awaiting Review'), findsOneWidget);
   });
 
-  testWidgets('ConnectClaudeScreen displays API key and routine onboarding form', (
+  testWidgets('ConnectClaudeScreen displays Routine, Max CLI, and API Key tabs', (
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(
@@ -392,15 +392,23 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Connect Claude Code'), findsOneWidget);
-    expect(find.text('Anthropic API Key'), findsAtLeastNWidgets(1));
-    expect(find.text('Routine Trigger'), findsOneWidget);
-    expect(find.text('Save & Connect Claude'), findsOneWidget);
-
-    await tester.tap(find.text('Routine Trigger'));
-    await tester.pumpAndSettle();
-
+    expect(find.text('Routine'), findsOneWidget);
+    expect(find.text('Max CLI'), findsOneWidget);
+    expect(find.text('API Key'), findsOneWidget);
     expect(find.text('Claude Routine Trigger ID'), findsOneWidget);
     expect(find.text('Routine Bearer Token'), findsOneWidget);
+
+    await tester.tap(find.text('Max CLI'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Claude Max CLI Model'), findsOneWidget);
+    expect(find.text('Enable Claude Max (CLI)'), findsOneWidget);
+
+    await tester.tap(find.text('API Key'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Anthropic API Key'), findsOneWidget);
+    expect(find.text('Save & Connect Claude'), findsOneWidget);
   });
 
   testWidgets('ConnectGeminiScreen displays Google AI Pro Antigravity setup', (
@@ -539,5 +547,90 @@ void main() {
       find.text('Antigravity CLI exited cleanly with test error'),
       findsAtLeastNWidgets(1),
     );
+  });
+
+  testWidgets('Dashboard renders empty tasks state', (
+    WidgetTester tester,
+  ) async {
+    final mockUser = UserModel(
+      id: 'user-1',
+      githubUserId: '123456',
+      githubUsername: 'octocat',
+      avatarUrl: null,
+      createdAt: DateTime.parse('2026-12-01T00:00:00Z'),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authStateProvider.overrideWith(
+            () => _TestAuthNotifier(
+              AuthState(status: AuthStatus.authenticated, user: mockUser),
+            ),
+          ),
+          connectedReposProvider.overrideWith((ref) async => const []),
+          tasksProvider.overrideWith((ref) async => const []),
+          credentialsProvider.overrideWith((ref) async => const []),
+          backendHealthProvider.overrideWith((ref) async {
+            return {
+              'status': 'ok',
+              'service': 'walkie-codie-backend',
+              'timestamp': '2026-12-03T00:00:00.000Z',
+            };
+          }),
+        ],
+        child: const WalkieCodieApp(),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+    expect(find.text('No agent tasks yet'), findsOneWidget);
+  });
+
+  testWidgets('TaskDetail shows provider guidance and Follow-up bottom sheet safely', (
+    WidgetTester tester,
+  ) async {
+    final reviewTask = TaskModel(
+      id: 'task-review-1',
+      repoId: 'repo-1',
+      userId: 'user-1',
+      provider: 'claude_routine',
+      providerTaskId: 'sesn_99',
+      status: TaskStatus.awaitingReview,
+      prompt: 'Refine error states',
+      repoFullName: 'octocat/walkie-codie',
+      createdAt: DateTime.parse('2026-12-03T00:00:00Z'),
+      updatedAt: DateTime.parse('2026-12-03T00:01:00Z'),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          taskWebSocketStreamProvider('task-review-1').overrideWith(
+            (ref) => const Stream<Map<String, dynamic>>.empty(),
+          ),
+          taskDetailProvider('task-review-1').overrideWith(
+            (ref) async => TaskDetailData(task: reviewTask, events: const []),
+          ),
+        ],
+        child: const MaterialApp(
+          home: TaskDetailScreen(taskId: 'task-review-1'),
+        ),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Claude session is idle and ready — review changes, approve, or send a follow-up prompt.',
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Follow-up'));
+    await tester.pumpAndSettle();
+    expect(find.text('Request Changes (Follow-up)'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Request Changes (Follow-up)'))).pop();
+    await tester.pumpAndSettle();
   });
 }

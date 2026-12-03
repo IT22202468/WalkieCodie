@@ -9,6 +9,7 @@ import { ClaudeRoutineProvider } from './claude-routine.provider.js';
 import { GeminiAntigravityProvider } from './gemini-antigravity.provider.js';
 import type { ProviderId } from '@walkie-codie/shared-types';
 
+const sharedClaudeProvider = new ClaudeRoutineProvider();
 const sharedAntigravityProvider = new GeminiAntigravityProvider();
 
 export function getProvider(id: ProviderId): AgentTaskProvider {
@@ -16,7 +17,7 @@ export function getProvider(id: ProviderId): AgentTaskProvider {
     case 'github_copilot':
       return new GithubCopilotProvider();
     case 'claude_routine':
-      return new ClaudeRoutineProvider();
+      return sharedClaudeProvider;
     case 'gemini_antigravity':
       return sharedAntigravityProvider;
     default:

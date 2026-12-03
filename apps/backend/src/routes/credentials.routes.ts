@@ -5,6 +5,7 @@ import {
   parseAntigravityConfig,
   parseClaudeCredential,
   resolveAgyBinary,
+  resolveClaudeBinary,
 } from '@walkie-codie/providers';
 import {
   ProviderIdSchema,
@@ -49,6 +50,42 @@ export async function defaultValidateCredential(
   if (provider === 'claude_routine') {
     const parsed = parseClaudeCredential(secret);
     if (parsed.mode === 'routine_trigger') {
+      return;
+    }
+
+    if (parsed.mode === 'claude_cli') {
+      const claudeBin = await resolveClaudeBinary();
+      const execFileAsync = promisify(execFile);
+      let stdout = '';
+      try {
+        const res = await execFileAsync(claudeBin, ['auth', 'status'], { timeout: 5000 });
+        stdout = res.stdout;
+      } catch (err) {
+        const errStdout =
+          err && typeof err === 'object' && 'stdout' in err
+            ? String((err as { stdout?: unknown }).stdout ?? '')
+            : '';
+        if (!errStdout.trim()) {
+          throw new Error(
+            `Claude Code CLI ("${claudeBin}") is not available or failed on the backend host.`
+          );
+        }
+        stdout = errStdout;
+      }
+
+      try {
+        const status = JSON.parse(stdout) as { loggedIn?: boolean };
+        if (status.loggedIn !== true) {
+          throw new Error(
+            'Claude Code CLI is not signed in. Run "claude auth login" on your Mac with your Claude Max account first.'
+          );
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('not signed in')) {
+          throw err;
+        }
+        throw new Error('Unable to verify Claude Code CLI authentication status.');
+      }
       return;
     }
 

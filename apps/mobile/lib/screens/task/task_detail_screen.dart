@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/ui/app_messenger.dart';
 import '../../models/task_event_model.dart';
 import '../../models/task_model.dart';
 import '../../providers/api_provider.dart';
@@ -10,6 +11,7 @@ import '../../providers/tasks_provider.dart';
 import '../../widgets/activity_feed.dart';
 import '../../widgets/diff_viewer.dart';
 import '../../widgets/provider_badge.dart';
+import '../../widgets/state_views.dart';
 import '../../widgets/task_status_chip.dart';
 
 class TaskDetailScreen extends ConsumerStatefulWidget {
@@ -26,6 +28,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
   TaskDetailData? _liveDetail;
 
   void _applyStreamMessage(Map<String, dynamic> message) {
+    if (!mounted) return;
     final type = message['type'] as String?;
     final rawTask = message['task'] as Map<String, dynamic>?;
     if (rawTask == null) return;
@@ -87,9 +90,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
       ref.invalidate(tasksProvider);
     } catch (err) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Sync failed: $err')),
-        );
+        showAppSnackBar(context, 'Sync failed: $err', isError: true);
       }
     } finally {
       if (mounted) {
@@ -142,139 +143,82 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
     return null;
   }
 
+  String? _providerStatusHint(TaskModel task) {
+    switch (task.status) {
+      case TaskStatus.awaitingReview:
+        switch (task.provider) {
+          case claudeRoutineProviderId:
+            return 'Claude session is idle and ready — review changes, approve, or send a follow-up prompt.';
+          case geminiAntigravityProviderId:
+            return 'Antigravity pushed commits and opened a PR — inspect the diff or request follow-up edits.';
+          case githubCopilotProviderId:
+          default:
+            return 'Copilot is waiting for your review — approve & merge or post an @copilot follow-up.';
+        }
+      case TaskStatus.queued:
+      case TaskStatus.inProgress:
+        switch (task.provider) {
+          case claudeRoutineProviderId:
+            return 'Running inside Claude Managed Agents cloud sandbox...';
+          case geminiAntigravityProviderId:
+            return 'Running Antigravity CLI (Google AI Pro) on your backend workspace...';
+          case githubCopilotProviderId:
+          default:
+            return 'GitHub Copilot coding agent is working on your branch...';
+        }
+      default:
+        return null;
+    }
+  }
+
   Future<void> _handleRetry(TaskModel task) async {
     final retried = await ref.read(taskActionProvider.notifier).retry(task.id);
     if (retried != null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Task retried — launching new run...')),
-      );
+      showAppSnackBar(context, 'Task retried — launching new run...');
       context.pushReplacement('/task/${retried.id}');
     }
   }
 
   Future<void> _handleApprove(TaskModel task) async {
-    var selectedMethod = 'squash';
-    final confirmed = await showDialog<bool>(
+    final selectedMethod = await showDialog<String>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(task.prUrl != null ? 'Approve & Merge PR' : 'Mark Completed'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                task.prUrl != null
-                    ? 'Confirm merging this pull request on GitHub and marking the task completed.'
-                    : 'Mark this task as approved and completed?',
-              ),
-              if (task.prUrl != null) ...[
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: selectedMethod,
-                  decoration: const InputDecoration(
-                    labelText: 'Merge method',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 'squash', child: Text('Squash and merge')),
-                    DropdownMenuItem(value: 'merge', child: Text('Create a merge commit')),
-                    DropdownMenuItem(value: 'rebase', child: Text('Rebase and merge')),
-                  ],
-                  onChanged: (value) {
-                    if (value != null) {
-                      setDialogState(() => selectedMethod = value);
-                    }
-                  },
-                ),
-              ],
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Approve'),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => _ApproveTaskDialog(hasPr: task.prUrl != null),
     );
 
-    if (confirmed != true || !mounted) return;
+    if (selectedMethod == null || !mounted) return;
 
     final ok = await ref
         .read(taskActionProvider.notifier)
         .approve(task.id, mergeMethod: selectedMethod);
 
     if (ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            task.prUrl != null ? 'PR merged and task approved!' : 'Task marked completed.',
-          ),
-        ),
+      showAppSnackBar(
+        context,
+        task.prUrl != null ? 'PR merged and task approved!' : 'Task marked completed.',
       );
     }
   }
 
   Future<void> _handleFollowup(TaskModel task) async {
-    final controller = TextEditingController();
+    final hint = task.provider == claudeRoutineProviderId
+        ? 'Sends a follow-up message directly into the Claude session.'
+        : task.provider == geminiAntigravityProviderId
+            ? 'Runs another Antigravity turn on your branch and updates the PR.'
+            : 'Posts an @copilot comment on the pull request to request another iteration.';
+
     final prompt = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
-      builder: (context) => Padding(
-        padding: EdgeInsets.fromLTRB(
-          16,
-          16,
-          16,
-          MediaQuery.of(context).viewInsets.bottom + 16,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text(
-              'Request Changes (Follow-up)',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'Posts an @copilot comment on the pull request to request another iteration.',
-              style: TextStyle(color: Colors.grey, fontSize: 13),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              minLines: 3,
-              maxLines: 6,
-              autofocus: true,
-              decoration: InputDecoration(
-                hintText: 'e.g., Add unit tests for the edge case...',
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-            ),
-            const SizedBox(height: 12),
-            FilledButton.icon(
-              onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-              icon: const Icon(Icons.send),
-              label: const Text('Send Follow-up'),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => _FollowupBottomSheet(subtitle: hint),
     );
-    controller.dispose();
 
     if (prompt == null || prompt.isEmpty || !mounted) return;
 
     final ok = await ref.read(taskActionProvider.notifier).sendFollowup(task.id, prompt);
     if (ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Follow-up posted to PR.')),
+      showAppSnackBar(
+        context,
+        task.prUrl != null ? 'Follow-up posted to PR.' : 'Follow-up sent to agent.',
       );
     }
   }
@@ -282,19 +226,19 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
   Future<void> _handleCancel(TaskModel task) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: const Text('Cancel Task'),
         content: const Text(
           'Cancel this task? Polling will stop and the task will be marked cancelled.',
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
             child: const Text('Keep Running'),
           ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () => Navigator.of(context).pop(true),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
             child: const Text('Cancel Task'),
           ),
         ],
@@ -305,11 +249,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
 
     final result = await ref.read(taskActionProvider.notifier).cancel(task.id);
     if (result.ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(result.warning ?? 'Task cancelled.'),
-        ),
-      );
+      showAppSnackBar(context, result.warning ?? 'Task cancelled.');
     }
   }
 
@@ -380,6 +320,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
           final actionState = ref.watch(taskActionProvider);
           final isTerminal = _isTerminal(task.status);
           final isRetryable = _isRetryable(task.status);
+          final statusHint = _providerStatusHint(task);
           final failureMessage =
               isRetryable ? _extractFailureMessage(detail.events) : null;
           return RefreshIndicator(
@@ -427,6 +368,21 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                           'Provider Task ID: ${task.providerTaskId}',
                           style: const TextStyle(fontSize: 12, color: Colors.grey),
                         ),
+                        if (statusHint != null) ...[
+                          const SizedBox(height: 10),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: Colors.blueAccent.withValues(alpha: 0.08),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              statusHint,
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -660,21 +616,143 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
         error: (err, _) => Center(
           child: Padding(
             padding: const EdgeInsets.all(24.0),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.error_outline, size: 48, color: Colors.red),
-                const SizedBox(height: 12),
-                Text('Failed to load task:\n$err', textAlign: TextAlign.center),
-                const SizedBox(height: 12),
-                ElevatedButton(
-                  onPressed: () => ref.invalidate(taskDetailProvider(widget.taskId)),
-                  child: const Text('Retry'),
-                ),
-              ],
+            child: ErrorStateCard(
+              title: 'Failed to load task',
+              message: err.toString(),
+              onRetry: () => ref.invalidate(taskDetailProvider(widget.taskId)),
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _ApproveTaskDialog extends StatefulWidget {
+  final bool hasPr;
+
+  const _ApproveTaskDialog({required this.hasPr});
+
+  @override
+  State<_ApproveTaskDialog> createState() => _ApproveTaskDialogState();
+}
+
+class _ApproveTaskDialogState extends State<_ApproveTaskDialog> {
+  String _selectedMethod = 'squash';
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.hasPr ? 'Approve & Merge PR' : 'Mark Completed'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            widget.hasPr
+                ? 'Confirm merging this pull request on GitHub and marking the task completed.'
+                : 'Mark this task as approved and completed?',
+          ),
+          if (widget.hasPr) ...[
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: _selectedMethod,
+              decoration: const InputDecoration(
+                labelText: 'Merge method',
+                border: OutlineInputBorder(),
+              ),
+              items: const [
+                DropdownMenuItem(value: 'squash', child: Text('Squash and merge')),
+                DropdownMenuItem(
+                  value: 'merge',
+                  child: Text('Create a merge commit'),
+                ),
+                DropdownMenuItem(
+                  value: 'rebase',
+                  child: Text('Rebase and merge'),
+                ),
+              ],
+              onChanged: (value) {
+                if (value != null) {
+                  setState(() => _selectedMethod = value);
+                }
+              },
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(null),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_selectedMethod),
+          child: const Text('Approve'),
+        ),
+      ],
+    );
+  }
+}
+
+class _FollowupBottomSheet extends StatefulWidget {
+  final String subtitle;
+
+  const _FollowupBottomSheet({required this.subtitle});
+
+  @override
+  State<_FollowupBottomSheet> createState() => _FollowupBottomSheetState();
+}
+
+class _FollowupBottomSheetState extends State<_FollowupBottomSheet> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        MediaQuery.viewInsetsOf(context).bottom + 16,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Request Changes (Follow-up)',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            widget.subtitle,
+            style: const TextStyle(color: Colors.grey, fontSize: 13),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _controller,
+            minLines: 3,
+            maxLines: 6,
+            autofocus: true,
+            decoration: InputDecoration(
+              hintText: 'e.g., Add unit tests for the edge case...',
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
+            icon: const Icon(Icons.send),
+            label: const Text('Send Follow-up'),
+          ),
+        ],
       ),
     );
   }

@@ -13,6 +13,7 @@ import type { DataStore, TaskDetailRecord } from '../services/data-store.js';
 import type { GitHubService } from '../services/github-oauth.service.js';
 import { verifySessionToken } from '../services/jwt.service.js';
 import type { PushNotificationService } from '../services/push.service.js';
+import type { SlidingWindowRateLimiter } from '../services/rate-limit.service.js';
 import type { TaskPoller } from '../services/task-poller.service.js';
 import type { TaskStreamHub } from '../services/task-stream.service.js';
 import { decryptSecret } from '../utils/crypto.js';
@@ -25,6 +26,7 @@ export interface TasksRoutesDeps {
   poller: TaskPoller;
   streamHub: TaskStreamHub;
   pushService?: PushNotificationService;
+  rateLimiter?: SlidingWindowRateLimiter;
   authenticate: preHandlerHookHandler;
   jwtSecret: string;
   credentialEncryptionKey: string;
@@ -58,6 +60,18 @@ async function launchAndPersistTask(params: {
   baseBranch?: string;
 }) {
   const { deps, request, reply, userId, repoId, prompt, providerId, baseBranch } = params;
+
+  if (deps.rateLimiter) {
+    const limitResult = deps.rateLimiter.consume(userId);
+    if (!limitResult.allowed) {
+      reply.header('Retry-After', String(limitResult.retryAfterSeconds));
+      return reply.code(429).send({
+        statusCode: 429,
+        error: 'Too Many Requests',
+        message: `Task creation rate limit exceeded (max ${limitResult.limit} tasks per window). Please retry in ${limitResult.retryAfterSeconds}s.`,
+      });
+    }
+  }
 
   const repo = await deps.store.findRepoByIdForUser(repoId, userId);
   if (!repo) {
@@ -276,7 +290,7 @@ export async function registerTasksRoutes(
         return reply.notFound('Task not found');
       }
 
-      await deps.poller.pollTask(existing.task);
+      await deps.poller.pollTask(existing.task, { force: true });
       const updated = await deps.store.findTaskDetailForUser(
         paramsResult.data.id,
         userId

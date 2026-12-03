@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/ui/app_messenger.dart';
 import '../../providers/credentials_provider.dart';
 
 class ConnectCopilotScreen extends ConsumerStatefulWidget {
@@ -38,11 +39,7 @@ class _ConnectCopilotScreenState extends ConsumerState<ConnectCopilotScreen> {
 
     if (ok && mounted) {
       _patController.clear();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('GitHub Copilot PAT encrypted & saved.'),
-        ),
-      );
+      showAppSnackBar(context, 'GitHub Copilot PAT encrypted & saved.');
       context.pop();
     }
   }

@@ -29,6 +29,8 @@ const envSchema = z.object({
     .default('http://localhost:3000/auth/github/callback'),
   REDIS_URL: z.string().optional(),
   FIREBASE_SERVICE_ACCOUNT_KEY: z.string().optional(),
+  TASK_CREATE_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
+  TASK_CREATE_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
 });
 
 export const env = envSchema.parse(process.env);

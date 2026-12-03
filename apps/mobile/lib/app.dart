@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/constants/app_constants.dart';
+import 'core/ui/app_messenger.dart';
 import 'router/app_router.dart';
 
 class WalkieCodieApp extends ConsumerWidget {
@@ -13,6 +14,7 @@ class WalkieCodieApp extends ConsumerWidget {
     return MaterialApp.router(
       title: AppConstants.appName,
       debugShowCheckedModeBanner: false,
+      scaffoldMessengerKey: rootScaffoldMessengerKey,
       routerConfig: router,
       themeMode: ThemeMode.system,
       theme: ThemeData(

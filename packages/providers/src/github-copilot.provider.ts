@@ -79,6 +79,28 @@ function mapGitHubTaskState(state?: string): TaskStatus {
   }
 }
 
+function describeCopilotState(rawState: string | undefined, mapped: TaskStatus): string {
+  switch (rawState) {
+    case 'waiting_for_user':
+    case 'idle':
+      return 'GitHub Copilot is waiting for your review or @copilot follow-up comment.';
+    case 'queued':
+      return 'GitHub Copilot task is queued for an available runner.';
+    case 'in_progress':
+      return 'GitHub Copilot is actively editing files and running checks.';
+    case 'completed':
+      return 'GitHub Copilot task completed.';
+    case 'failed':
+      return 'GitHub Copilot task failed.';
+    case 'timed_out':
+      return 'GitHub Copilot task timed out.';
+    case 'cancelled':
+      return 'GitHub Copilot task was cancelled.';
+    default:
+      return `GitHub Copilot task state: ${rawState ?? mapped}`;
+  }
+}
+
 async function parseErrorMessage(response: Response): Promise<string> {
   try {
     const body = (await response.json()) as { message?: string; error?: string };
@@ -163,7 +185,7 @@ export class GithubCopilotProvider implements AgentTaskProvider {
       {
         id: `${data.id ?? providerTaskId}:${data.state ?? status}:${timestamp}`,
         type: 'status_change',
-        message: `GitHub Copilot task state: ${data.state ?? status}`,
+        message: describeCopilotState(data.state, status),
         timestamp,
         data: {
           rawState: data.state,

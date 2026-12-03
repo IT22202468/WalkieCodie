@@ -742,6 +742,92 @@ async function runPhase8Tests() {
   assert.equal(retriedTask.provider, 'gemini_antigravity');
 
   await agyApp.close();
+
+  // 7. Claude Max local CLI mode (claude_cli) via ClaudeRoutineProvider
+  assert.deepEqual(parseClaudeCredential('claude_cli'), {
+    mode: 'claude_cli',
+    model: 'sonnet',
+  });
+  assert.deepEqual(
+    parseClaudeCredential(JSON.stringify({ mode: 'claude_cli', model: 'opus' })),
+    {
+      mode: 'claude_cli',
+      model: 'opus',
+    }
+  );
+
+  const claudeCliCmds: Array<{ command: string; args: string[] }> = [];
+  const claudeCliRunner: CommandRunner = {
+    run(command, args, options) {
+      claudeCliCmds.push({ command, args });
+      if (command.endsWith('claude')) {
+        options.onStdoutLine?.(
+          JSON.stringify({
+            type: 'system',
+            subtype: 'init',
+            session_id: 'sess_claude_max_001',
+          })
+        );
+        options.onStdoutLine?.(
+          JSON.stringify({
+            type: 'result',
+            session_id: 'sess_claude_max_001',
+            result: 'Applied fix via Claude Max CLI.',
+          })
+        );
+      }
+      const stdout =
+        command === 'git' && args[0] === 'status' ? ' M README.md\n' : '';
+      return {
+        cancel: () => {},
+        result: Promise.resolve({ exitCode: 0, stdout, stderr: '' }),
+      };
+    },
+  };
+
+  const claudeMaxProvider = new ClaudeRoutineProvider({
+    claudeBin: '/opt/homebrew/bin/claude',
+    workspaceBaseDir: path.join(os.tmpdir(), 'wc-phase8-claude-cli'),
+    runner: claudeCliRunner,
+    fetchFn: mockPrFetch,
+  });
+
+  const maxTask = await claudeMaxProvider.createTask({
+    repoFullName: 'octocat/walkie-codie',
+    baseBranch: 'main',
+    prompt: 'Document usage with Claude Max',
+    userCredentials: {
+      provider: 'claude_routine',
+      token: JSON.stringify({ mode: 'claude_cli', model: 'opus' }),
+    },
+    repoAccessToken: 'gho_max_cli_token',
+  });
+  assert.ok(maxTask.providerTaskId.startsWith('ccli_'));
+  await new Promise((resolve) => setTimeout(resolve, 30));
+
+  const maxStatus = await claudeMaxProvider.getTaskStatus(maxTask.providerTaskId, {
+    provider: 'claude_routine',
+    token: 'claude_cli',
+  });
+  assert.equal(maxStatus.status, 'awaiting_review');
+  assert.equal(maxStatus.prUrl, 'https://github.com/octocat/walkie-codie/pull/202');
+
+  const firstClaudeCmd = claudeCliCmds.find((c) => c.command === '/opt/homebrew/bin/claude');
+  assert.ok(firstClaudeCmd?.args.includes('--model'));
+  assert.ok(firstClaudeCmd?.args.includes('opus'));
+
+  await claudeMaxProvider.sendFollowup(maxTask.providerTaskId, 'Polish formatting', {
+    provider: 'claude_routine',
+    token: 'claude_cli',
+  });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+
+  const followupClaudeCmd = claudeCliCmds.filter(
+    (c) => c.command === '/opt/homebrew/bin/claude'
+  )[1];
+  assert.ok(followupClaudeCmd?.args.includes('--resume'));
+  assert.ok(followupClaudeCmd?.args.includes('sess_claude_max_001'));
+
   console.log('Phase 8 ClaudeRoutineProvider & GeminiAntigravityProvider tests passed!');
 }
 

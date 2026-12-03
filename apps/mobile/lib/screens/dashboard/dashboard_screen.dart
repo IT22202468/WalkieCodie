@@ -8,6 +8,7 @@ import '../../providers/repos_provider.dart';
 import '../../providers/tasks_provider.dart';
 import '../../widgets/prompt_input.dart';
 import '../../widgets/provider_badge.dart';
+import '../../widgets/state_views.dart';
 import '../../widgets/task_status_chip.dart';
 
 class DashboardScreen extends ConsumerWidget {
@@ -133,9 +134,11 @@ class DashboardScreen extends ConsumerWidget {
                     tasksAsync.when(
                       data: (tasks) {
                         if (tasks.isEmpty) {
-                          return const Text(
-                            'No tasks yet. Submit a prompt above to start a coding agent task.',
-                            style: TextStyle(color: Colors.grey),
+                          return const EmptyStateView(
+                            icon: Icons.rocket_launch_outlined,
+                            title: 'No agent tasks yet',
+                            subtitle:
+                                'Pick Copilot, Claude, or Gemini above and submit a prompt to launch a remote coding run.',
                           );
                         }
                         return Column(
@@ -183,9 +186,10 @@ class DashboardScreen extends ConsumerWidget {
                           child: CircularProgressIndicator(),
                         ),
                       ),
-                      error: (err, _) => Text(
-                        'Unable to load tasks: $err',
-                        style: const TextStyle(color: Colors.orange, fontSize: 13),
+                      error: (err, _) => ErrorStateCard(
+                        title: 'Unable to load tasks',
+                        message: err.toString(),
+                        onRetry: () => ref.invalidate(tasksProvider),
                       ),
                     ),
                   ],
@@ -252,9 +256,10 @@ class DashboardScreen extends ConsumerWidget {
                           child: CircularProgressIndicator(),
                         ),
                       ),
-                      error: (err, _) => Text(
-                        'Unable to load connected repos: $err',
-                        style: const TextStyle(color: Colors.orange, fontSize: 13),
+                      error: (err, _) => ErrorStateCard(
+                        title: 'Unable to load connected repos',
+                        message: err.toString(),
+                        onRetry: () => ref.invalidate(connectedReposProvider),
                       ),
                     ),
                   ],
@@ -391,11 +396,11 @@ class DashboardScreen extends ConsumerWidget {
                 backgroundColor: Color(0xFFD97706),
                 child: Icon(Icons.auto_awesome, color: Colors.white),
               ),
-              title: const Text('Claude Code Routines'),
+              title: const Text('Claude Code Routines & Max'),
               subtitle: Text(
                 hasClaude
-                    ? 'Anthropic API key / routine configured'
-                    : 'Tap to connect your Anthropic API key',
+                    ? 'Claude Max (Routine/CLI) or API key active'
+                    : 'Tap to connect Claude Max (Routine/CLI) or API key',
               ),
               trailing: Chip(
                 label: Text(hasClaude ? 'Connected' : 'Setup'),

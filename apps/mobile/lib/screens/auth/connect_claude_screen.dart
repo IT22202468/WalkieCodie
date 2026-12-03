@@ -3,7 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/ui/app_messenger.dart';
 import '../../providers/credentials_provider.dart';
+
+enum _ClaudeAuthMode {
+  routine,
+  maxCli,
+  apiKey,
+}
 
 class ConnectClaudeScreen extends ConsumerStatefulWidget {
   const ConnectClaudeScreen({super.key});
@@ -14,12 +21,20 @@ class ConnectClaudeScreen extends ConsumerStatefulWidget {
 }
 
 class _ConnectClaudeScreenState extends ConsumerState<ConnectClaudeScreen> {
+  static const List<({String id, String label})> _cliModels = [
+    (id: 'sonnet', label: 'Claude Sonnet (Latest)'),
+    (id: 'opus', label: 'Claude Opus (Latest)'),
+    (id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6'),
+    (id: 'claude-opus-4-6', label: 'Claude Opus 4.6'),
+  ];
+
   final TextEditingController _apiKeyController = TextEditingController();
   final TextEditingController _routineIdController = TextEditingController();
   final TextEditingController _routineTokenController = TextEditingController();
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
   bool _obscureSecret = true;
-  bool _useRoutineWebhook = false;
+  _ClaudeAuthMode _mode = _ClaudeAuthMode.routine;
+  String _selectedCliModel = 'sonnet';
 
   @override
   void dispose() {
@@ -29,22 +44,32 @@ class _ConnectClaudeScreenState extends ConsumerState<ConnectClaudeScreen> {
     super.dispose();
   }
 
-  Future<void> _openAnthropicConsole() async {
-    final uri = Uri.parse('https://console.anthropic.com/settings/keys');
+  Future<void> _openExternal(String url) async {
+    final uri = Uri.parse(url);
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
   Future<void> _submit() async {
-    if (!(_formKey.currentState?.validate() ?? false)) {
+    if (_mode != _ClaudeAuthMode.maxCli &&
+        !(_formKey.currentState?.validate() ?? false)) {
       return;
     }
 
-    final secret = _useRoutineWebhook
-        ? jsonEncode({
-            'routineId': _routineIdController.text.trim(),
-            'token': _routineTokenController.text.trim(),
-          })
-        : _apiKeyController.text.trim();
+    final String secret;
+    switch (_mode) {
+      case _ClaudeAuthMode.routine:
+        secret = jsonEncode({
+          'routineId': _routineIdController.text.trim(),
+          'token': _routineTokenController.text.trim(),
+        });
+      case _ClaudeAuthMode.maxCli:
+        secret = jsonEncode({
+          'mode': 'claude_cli',
+          'model': _selectedCliModel,
+        });
+      case _ClaudeAuthMode.apiKey:
+        secret = _apiKeyController.text.trim();
+    }
 
     final ok = await ref
         .read(credentialActionsProvider.notifier)
@@ -54,10 +79,11 @@ class _ConnectClaudeScreenState extends ConsumerState<ConnectClaudeScreen> {
       _apiKeyController.clear();
       _routineIdController.clear();
       _routineTokenController.clear();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Claude credential encrypted & saved.'),
-        ),
+      showAppSnackBar(
+        context,
+        _mode == _ClaudeAuthMode.maxCli
+            ? 'Claude Max (CLI) enabled.'
+            : 'Claude credential encrypted & saved.',
       );
       context.pop();
     }
@@ -69,9 +95,18 @@ class _ConnectClaudeScreenState extends ConsumerState<ConnectClaudeScreen> {
         .disconnectClaudeCredential();
 
     if (ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Disconnected Claude credential.')),
-      );
+      showAppSnackBar(context, 'Disconnected Claude credential.');
+    }
+  }
+
+  String _modeDescription(_ClaudeAuthMode mode) {
+    switch (mode) {
+      case _ClaudeAuthMode.routine:
+        return 'Uses your Claude Max quota via a Claude Code Routine webhook (claude.ai/code/routines). Note: webhook routines are bound to a single repo config.';
+      case _ClaudeAuthMode.maxCli:
+        return 'Uses your Claude Max quota via local Claude Code CLI on your backend Mac — works on any repo, opens GitHub PRs, and supports multi-turn follow-ups. Requires running "claude auth login" once in terminal.';
+      case _ClaudeAuthMode.apiKey:
+        return 'Uses Anthropic Console Managed Agents pay-per-token API credits for cloud sandbox sessions across any repository.';
     }
   }
 
@@ -117,39 +152,59 @@ class _ConnectClaudeScreenState extends ConsumerState<ConnectClaudeScreen> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  const Text(
-                    'Claude tasks execute in Anthropic Managed Agents cloud sessions billed directly to your Anthropic account, or via a Claude Code Routine API trigger. Your secret is encrypted at rest on the server.',
-                    style: TextStyle(color: Colors.grey),
+                  Text(
+                    _modeDescription(_mode),
+                    style: const TextStyle(color: Colors.grey),
                   ),
                   const SizedBox(height: 12),
-                  OutlinedButton.icon(
-                    onPressed: _openAnthropicConsole,
-                    icon: const Icon(Icons.open_in_new, size: 18),
-                    label: const Text('Get Anthropic API Key'),
-                  ),
+                  if (_mode == _ClaudeAuthMode.routine)
+                    OutlinedButton.icon(
+                      onPressed: () =>
+                          _openExternal('https://claude.ai/code/routines'),
+                      icon: const Icon(Icons.open_in_new, size: 18),
+                      label: const Text('Open Claude Routines (Max)'),
+                    )
+                  else if (_mode == _ClaudeAuthMode.apiKey)
+                    OutlinedButton.icon(
+                      onPressed: () =>
+                          _openExternal('https://console.anthropic.com/settings/keys'),
+                      icon: const Icon(Icons.open_in_new, size: 18),
+                      label: const Text('Get Anthropic API Key'),
+                    )
+                  else
+                    const Text(
+                      'Terminal login check: backend verifies "claude auth status" automatically on save.',
+                      style: TextStyle(fontSize: 12.5, color: Colors.grey),
+                    ),
                 ],
               ),
             ),
           ),
           const SizedBox(height: 16),
-          SegmentedButton<bool>(
+          SegmentedButton<_ClaudeAuthMode>(
+            showSelectedIcon: false,
             segments: const [
-              ButtonSegment<bool>(
-                value: false,
-                icon: Icon(Icons.vpn_key_outlined),
-                label: Text('Anthropic API Key'),
+              ButtonSegment<_ClaudeAuthMode>(
+                value: _ClaudeAuthMode.routine,
+                icon: Icon(Icons.webhook, size: 16),
+                label: Text('Routine'),
               ),
-              ButtonSegment<bool>(
-                value: true,
-                icon: Icon(Icons.webhook),
-                label: Text('Routine Trigger'),
+              ButtonSegment<_ClaudeAuthMode>(
+                value: _ClaudeAuthMode.maxCli,
+                icon: Icon(Icons.terminal, size: 16),
+                label: Text('Max CLI'),
+              ),
+              ButtonSegment<_ClaudeAuthMode>(
+                value: _ClaudeAuthMode.apiKey,
+                icon: Icon(Icons.vpn_key_outlined, size: 16),
+                label: Text('API Key'),
               ),
             ],
-            selected: {_useRoutineWebhook},
+            selected: {_mode},
             onSelectionChanged: formState.isSubmitting
                 ? null
                 : (selection) {
-                    setState(() => _useRoutineWebhook = selection.first);
+                    setState(() => _mode = selection.first);
                   },
           ),
           const SizedBox(height: 16),
@@ -158,7 +213,7 @@ class _ConnectClaudeScreenState extends ConsumerState<ConnectClaudeScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (!_useRoutineWebhook)
+                if (_mode == _ClaudeAuthMode.apiKey)
                   TextFormField(
                     controller: _apiKeyController,
                     obscureText: _obscureSecret,
@@ -193,7 +248,7 @@ class _ConnectClaudeScreenState extends ConsumerState<ConnectClaudeScreen> {
                       return null;
                     },
                   )
-                else ...[
+                else if (_mode == _ClaudeAuthMode.routine) ...[
                   TextFormField(
                     controller: _routineIdController,
                     autocorrect: false,
@@ -241,7 +296,31 @@ class _ConnectClaudeScreenState extends ConsumerState<ConnectClaudeScreen> {
                       return null;
                     },
                   ),
-                ],
+                ] else
+                  DropdownButtonFormField<String>(
+                    initialValue: _selectedCliModel,
+                    decoration: InputDecoration(
+                      labelText: 'Claude Max CLI Model',
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    items: _cliModels
+                        .map(
+                          (m) => DropdownMenuItem<String>(
+                            value: m.id,
+                            child: Text(m.label),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: formState.isSubmitting
+                        ? null
+                        : (val) {
+                            if (val != null) {
+                              setState(() => _selectedCliModel = val);
+                            }
+                          },
+                  ),
                 if (formState.errorMessage != null) ...[
                   const SizedBox(height: 12),
                   Container(
@@ -271,9 +350,11 @@ class _ConnectClaudeScreenState extends ConsumerState<ConnectClaudeScreen> {
                   label: Text(
                     formState.isSubmitting
                         ? 'Validating & Saving...'
-                        : (hasClaude
-                            ? 'Update Claude Credential'
-                            : 'Save & Connect Claude'),
+                        : (_mode == _ClaudeAuthMode.maxCli
+                            ? 'Enable Claude Max (CLI)'
+                            : (hasClaude
+                                ? 'Update Claude Credential'
+                                : 'Save & Connect Claude')),
                   ),
                   style: FilledButton.styleFrom(
                     minimumSize: const Size(double.infinity, 48),

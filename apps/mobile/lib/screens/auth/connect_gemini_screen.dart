@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/ui/app_messenger.dart';
 import '../../providers/credentials_provider.dart';
 
 class ConnectGeminiScreen extends ConsumerStatefulWidget {
@@ -32,10 +33,9 @@ class _ConnectGeminiScreenState extends ConsumerState<ConnectGeminiScreen> {
         .saveGeminiConfig(config);
 
     if (ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Gemini (Google AI Pro via Antigravity CLI) enabled.'),
-        ),
+      showAppSnackBar(
+        context,
+        'Gemini (Google AI Pro via Antigravity CLI) enabled.',
       );
       context.pop();
     }

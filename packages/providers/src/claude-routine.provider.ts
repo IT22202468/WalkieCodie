@@ -1,8 +1,15 @@
+import os from 'node:os';
+import path from 'node:path';
 import type {
   ProviderCredentials,
   TaskActivityEvent,
   TaskStatus,
 } from '@walkie-codie/shared-types';
+import {
+  LocalGitCliOrchestrator,
+  resolveCliBinary,
+  type CommandRunner,
+} from './local-git-cli.runner.js';
 import type {
   AgentTaskProvider,
   CreateTaskInput,
@@ -15,6 +22,10 @@ export interface ClaudeRoutineProviderOptions {
   managedAgentsBeta?: string;
   routineBeta?: string;
   defaultModel?: string;
+  claudeBin?: string;
+  workspaceBaseDir?: string;
+  githubApiBaseUrl?: string;
+  runner?: CommandRunner;
   fetchFn?: typeof fetch;
 }
 
@@ -29,6 +40,10 @@ export type ParsedClaudeCredential =
       mode: 'routine_trigger';
       routineId: string;
       token: string;
+    }
+  | {
+      mode: 'claude_cli';
+      model?: string;
     };
 
 interface ManagedAgentsEntityListItem {
@@ -68,21 +83,39 @@ const DEFAULT_API_VERSION = '2023-06-01';
 const DEFAULT_MANAGED_AGENTS_BETA = 'managed-agents-2026-04-01';
 const DEFAULT_ROUTINE_BETA = 'experimental-cc-routine-2026-04-01';
 const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-4-6';
+const DEFAULT_CLAUDE_CLI_MODEL = 'sonnet';
 const WALKIE_CODIE_AGENT_NAME = 'walkie-codie-coding-agent';
 const WALKIE_CODIE_ENV_NAME = 'walkie-codie-cloud-env';
 const ROUTINE_ID_PREFIX = 'routine:';
+const CLAUDE_CLI_ID_PREFIX = 'ccli_';
+const ALLOWED_MODEL_REGEX = /^[a-z0-9][a-z0-9._-]{1,64}$/i;
 const PR_URL_REGEX = /https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+/g;
 
 /**
+ * Resolves the local Claude Code CLI (`claude`) binary path cleanly.
+ */
+export function resolveClaudeBinary(explicitPath?: string): Promise<string> {
+  return resolveCliBinary('claude', 'CLAUDE_PATH', explicitPath);
+}
+
+/**
  * Parses a stored Claude credential secret.
- * Supports either a plain Anthropic API key (`sk-ant-...`), Managed Agents JSON config
- * (`{ apiKey, agentId?, environmentId? }`), or a Claude Code Routine webhook config
- * (`{ routineId, token }`).
+ * Supports:
+ * - Anthropic API key (`sk-ant-...`) or JSON (`{ apiKey, agentId?, environmentId? }`)
+ * - Claude Code Routine webhook (`{ routineId, token }`)
+ * - Local Claude Max CLI (`claude_cli` or `{ mode: 'claude_cli', model? }`)
  */
 export function parseClaudeCredential(rawSecret: string): ParsedClaudeCredential {
   const trimmed = rawSecret.trim();
   if (!trimmed) {
-    throw new Error('Claude API key or routine credential cannot be empty');
+    throw new Error('Claude API key, routine credential, or Max CLI config cannot be empty');
+  }
+
+  if (trimmed === 'claude_cli' || trimmed === 'claude-cli' || trimmed === 'claude-max') {
+    return {
+      mode: 'claude_cli',
+      model: DEFAULT_CLAUDE_CLI_MODEL,
+    };
   }
 
   if (trimmed.startsWith('{')) {
@@ -91,6 +124,17 @@ export function parseClaudeCredential(rawSecret: string): ParsedClaudeCredential
       parsed = JSON.parse(trimmed) as Record<string, unknown>;
     } catch {
       throw new Error('Invalid JSON in Claude credential payload');
+    }
+
+    if (parsed.mode === 'claude_cli') {
+      const rawModel = typeof parsed.model === 'string' ? parsed.model.trim() : '';
+      if (rawModel && !ALLOWED_MODEL_REGEX.test(rawModel)) {
+        throw new Error(`Invalid Claude model name "${rawModel}"`);
+      }
+      return {
+        mode: 'claude_cli',
+        model: rawModel || DEFAULT_CLAUDE_CLI_MODEL,
+      };
     }
 
     const routineId =
@@ -113,7 +157,7 @@ export function parseClaudeCredential(rawSecret: string): ParsedClaudeCredential
     const apiKey = typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '';
     if (!apiKey) {
       throw new Error(
-        'Claude JSON credential must include "apiKey" (or both "routineId" and "token")'
+        'Claude JSON credential must include "apiKey", "routineId"+"token", or mode "claude_cli"'
       );
     }
 
@@ -267,10 +311,16 @@ function mapEventsToActivityLog(
 
   const fallbackTimestamp =
     session.updated_at ?? session.created_at ?? new Date().toISOString();
+  const stateMessage =
+    session.status === 'idle'
+      ? 'Claude session is idle and ready for review or follow-up.'
+      : session.status === 'running' || session.status === 'rescheduling'
+        ? 'Claude Managed Agents session is running in cloud sandbox.'
+        : `Claude session state: ${session.status ?? status}`;
   mapped.push({
     id: `${session.id ?? sessionId}:${session.status ?? status}:${fallbackTimestamp}`,
     type: 'status_change',
-    message: `Claude session state: ${session.status ?? status}`,
+    message: stateMessage,
     timestamp: fallbackTimestamp,
     data: {
       rawState: session.status,
@@ -299,9 +349,18 @@ async function parseErrorMessage(response: Response): Promise<string> {
   }
 }
 
+interface ClaudeCliStreamEvent {
+  type?: string;
+  session_id?: string;
+  result?: string;
+  message?: {
+    content?: Array<{ type?: string; text?: string }>;
+  };
+}
+
 /**
- * Provider implementation backed by Anthropic's Claude Managed Agents Sessions API
- * (`/v1/sessions`) and Claude Code Routines (`/v1/claude_code/routines/{id}/fire`).
+ * Provider implementation backed by Anthropic Managed Agents (`/v1/sessions`),
+ * Claude Code Routines (`/v1/claude_code/routines/{id}/fire`), or the local Claude Code CLI (`claude` Max).
  */
 export class ClaudeRoutineProvider implements AgentTaskProvider {
   readonly id = 'claude_routine' as const;
@@ -311,6 +370,7 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
   private readonly routineBeta: string;
   private readonly defaultModel: string;
   private readonly fetchFn: typeof fetch;
+  private readonly cliOrchestrator: LocalGitCliOrchestrator;
 
   constructor(options: ClaudeRoutineProviderOptions = {}) {
     this.apiBaseUrl = (options.apiBaseUrl ?? DEFAULT_API_BASE_URL).replace(/\/+$/, '');
@@ -320,6 +380,56 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
     this.routineBeta = options.routineBeta ?? DEFAULT_ROUTINE_BETA;
     this.defaultModel = options.defaultModel ?? DEFAULT_CLAUDE_MODEL;
     this.fetchFn = options.fetchFn ?? fetch;
+
+    const explicitClaudeBin = options.claudeBin;
+    this.cliOrchestrator = new LocalGitCliOrchestrator({
+      workspaceBaseDir:
+        options.workspaceBaseDir ?? path.join(os.tmpdir(), 'walkiecodie-claude'),
+      apiBaseUrl: options.githubApiBaseUrl,
+      fetchFn: options.fetchFn,
+      runner: options.runner,
+      adapter: {
+        label: 'Claude Code CLI',
+        idPrefix: CLAUDE_CLI_ID_PREFIX,
+        gitAuthorName: 'WalkieCodie (Claude)',
+        commitPrefix: 'WalkieCodie (Claude)',
+        prBodyHeader:
+          'Generated via **WalkieCodie** using **Claude Code CLI (Claude Max)**.',
+        resolveBinary: () =>
+          explicitClaudeBin ? Promise.resolve(explicitClaudeBin) : resolveClaudeBinary(),
+        buildArgs: ({ prompt, model, sessionId }) => [
+          '-p',
+          prompt,
+          '--output-format',
+          'stream-json',
+          '--verbose',
+          '--dangerously-skip-permissions',
+          '--disable-slash-commands',
+          ...(model ? ['--model', model] : []),
+          ...(sessionId ? ['--resume', sessionId] : []),
+        ],
+        parseOutputLine: (line, state) => {
+          try {
+            const parsed = JSON.parse(line) as ClaudeCliStreamEvent;
+            if (parsed.session_id && !state.sessionId) {
+              state.sessionId = parsed.session_id;
+            }
+            if (parsed.type === 'result' && typeof parsed.result === 'string') {
+              state.finalResponse = parsed.result.trim();
+            } else if (parsed.type === 'assistant' && Array.isArray(parsed.message?.content)) {
+              const texts = parsed.message.content
+                .map((b) => (typeof b.text === 'string' ? b.text.trim() : ''))
+                .filter(Boolean);
+              if (texts.length > 0) {
+                state.finalResponse = texts.join('\n');
+              }
+            }
+          } catch {
+            // ignore non-JSON diagnostic lines
+          }
+        },
+      },
+    });
   }
 
   private buildManagedAgentsHeaders(apiKey: string): Record<string, string> {
@@ -441,8 +551,19 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
   }
 
   async createTask(input: CreateTaskInput): Promise<{ providerTaskId: string }> {
-    const { owner, repo } = parseRepoFullName(input.repoFullName);
     const credential = parseClaudeCredential(input.userCredentials.token);
+
+    if (credential.mode === 'claude_cli') {
+      return this.cliOrchestrator.startTask({
+        repoFullName: input.repoFullName,
+        baseBranch: input.baseBranch,
+        prompt: input.prompt,
+        repoAccessToken: input.repoAccessToken,
+        model: credential.model,
+      });
+    }
+
+    const { owner, repo } = parseRepoFullName(input.repoFullName);
     const fullPrompt = buildTaskPrompt(input);
 
     if (credential.mode === 'routine_trigger') {
@@ -526,7 +647,14 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
     providerTaskId: string,
     creds: ProviderCredentials
   ): Promise<TaskStatusResult> {
+    if (providerTaskId.startsWith(CLAUDE_CLI_ID_PREFIX)) {
+      return this.cliOrchestrator.getStatus(providerTaskId);
+    }
+
     const credential = parseClaudeCredential(creds.token);
+    if (credential.mode === 'claude_cli') {
+      return this.cliOrchestrator.getStatus(providerTaskId);
+    }
     if (
       credential.mode === 'routine_trigger' ||
       providerTaskId.startsWith(ROUTINE_ID_PREFIX)
@@ -587,7 +715,16 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
     prompt: string,
     creds: ProviderCredentials
   ): Promise<void> {
+    if (providerTaskId.startsWith(CLAUDE_CLI_ID_PREFIX)) {
+      this.cliOrchestrator.sendFollowup(providerTaskId, prompt);
+      return;
+    }
+
     const credential = parseClaudeCredential(creds.token);
+    if (credential.mode === 'claude_cli') {
+      this.cliOrchestrator.sendFollowup(providerTaskId, prompt);
+      return;
+    }
     if (credential.mode === 'routine_trigger') {
       throw new Error(
         'Webhook-only Claude Code Routines do not support mid-session follow-up events; configure an Anthropic API key instead.'
@@ -616,7 +753,16 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
     providerTaskId: string,
     creds: ProviderCredentials
   ): Promise<void> {
+    if (providerTaskId.startsWith(CLAUDE_CLI_ID_PREFIX)) {
+      this.cliOrchestrator.cancel(providerTaskId);
+      return;
+    }
+
     const credential = parseClaudeCredential(creds.token);
+    if (credential.mode === 'claude_cli') {
+      this.cliOrchestrator.cancel(providerTaskId);
+      return;
+    }
     if (credential.mode === 'routine_trigger') {
       throw new Error(
         'Webhook-only Claude Code Routines cannot be cancelled remotely via API.'

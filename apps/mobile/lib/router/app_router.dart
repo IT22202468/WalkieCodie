@@ -69,7 +69,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/task/:id',
         builder: (context, state) {
           final id = state.pathParameters['id'] ?? '';
-          return TaskDetailScreen(taskId: id);
+          return TaskDetailScreen(key: ValueKey(id), taskId: id);
         },
       ),
     ],

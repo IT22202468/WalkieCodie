@@ -18,7 +18,16 @@ export interface TaskPollerOptions {
   streamHub?: TaskStreamHub;
   pushService?: PushNotificationService;
   intervalMs?: number;
+  baseRetryDelayMs?: number;
+  maxRetryDelayMs?: number;
+  maxConsecutiveFailures?: number;
+  nowFn?: () => number;
   logger?: TaskPollerLogger;
+}
+
+interface PollFailureState {
+  count: number;
+  nextRetryAt: number;
 }
 
 export class TaskPoller {
@@ -28,7 +37,12 @@ export class TaskPoller {
   private readonly streamHub?: TaskStreamHub;
   private readonly pushService?: PushNotificationService;
   private readonly intervalMs: number;
+  private readonly baseRetryDelayMs: number;
+  private readonly maxRetryDelayMs: number;
+  private readonly maxConsecutiveFailures: number;
+  private readonly nowFn: () => number;
   private readonly logger?: TaskPollerLogger;
+  private readonly failuresByTask = new Map<string, PollFailureState>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private isRunning = false;
 
@@ -39,6 +53,10 @@ export class TaskPoller {
     this.streamHub = options.streamHub;
     this.pushService = options.pushService;
     this.intervalMs = options.intervalMs ?? 15_000;
+    this.baseRetryDelayMs = options.baseRetryDelayMs ?? 15_000;
+    this.maxRetryDelayMs = options.maxRetryDelayMs ?? 300_000;
+    this.maxConsecutiveFailures = options.maxConsecutiveFailures ?? 5;
+    this.nowFn = options.nowFn ?? (() => Date.now());
     this.logger = options.logger;
   }
 
@@ -86,13 +104,20 @@ export class TaskPoller {
     }
   }
 
-  async pollTask(task: Task): Promise<boolean> {
+  async pollTask(task: Task, options?: { force?: boolean }): Promise<boolean> {
+    const now = this.nowFn();
+    const existingFailure = this.failuresByTask.get(task.id);
+    if (!options?.force && existingFailure && now < existingFailure.nextRetryAt) {
+      return false;
+    }
+
     const encryptedSecret = await this.store.getEncryptedUserCredential(
       task.userId,
       task.provider
     );
 
     if (!encryptedSecret) {
+      this.failuresByTask.delete(task.id);
       const updated = await this.store.updateTaskFromPoll({
         taskId: task.id,
         status: 'failed',
@@ -117,6 +142,7 @@ export class TaskPoller {
         provider: task.provider,
         token,
       });
+      this.failuresByTask.delete(task.id);
 
       const statusChanged = result.status !== task.status;
       const prOpened = Boolean(result.prUrl && result.prUrl !== task.prUrl);
@@ -180,9 +206,50 @@ export class TaskPoller {
       }
       return true;
     } catch (err) {
+      const count = (existingFailure?.count ?? 0) + 1;
+      const errMessage = err instanceof Error ? err.message : String(err);
+
+      if (count >= this.maxConsecutiveFailures) {
+        this.failuresByTask.delete(task.id);
+        const failureMsg = `Task polling failed after ${count} consecutive attempts: ${errMessage}`;
+        this.logger?.error(
+          { err, taskId: task.id, provider: task.provider, count },
+          failureMsg
+        );
+        const updated = await this.store.updateTaskFromPoll({
+          taskId: task.id,
+          status: 'failed',
+          events: [
+            {
+              type: 'status_change',
+              payload: {
+                from: task.status,
+                to: 'failed',
+                message: failureMsg,
+              },
+            },
+            {
+              type: 'error',
+              payload: { message: failureMsg },
+            },
+          ],
+        });
+        this.streamHub?.publishTaskUpdate(updated.task, updated.newEvents);
+        await this.pushService?.notifyTaskStateChange(updated.task, 'failed');
+        return true;
+      }
+
+      const backoffMs = Math.min(
+        this.maxRetryDelayMs,
+        this.baseRetryDelayMs * 2 ** (count - 1)
+      );
+      this.failuresByTask.set(task.id, {
+        count,
+        nextRetryAt: this.nowFn() + backoffMs,
+      });
       this.logger?.warn(
-        { err, taskId: task.id, provider: task.provider },
-        'Failed to poll task status'
+        { err, taskId: task.id, provider: task.provider, attempt: count, backoffMs },
+        'Failed to poll task status; backing off before retry'
       );
       return false;
     }

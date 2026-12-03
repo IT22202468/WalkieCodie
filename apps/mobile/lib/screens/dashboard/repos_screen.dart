@@ -2,9 +2,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/ui/app_messenger.dart';
 import '../../models/github_repo_model.dart';
 import '../../providers/api_provider.dart';
 import '../../providers/repos_provider.dart';
+import '../../widgets/state_views.dart';
 
 class ReposScreen extends ConsumerStatefulWidget {
   const ReposScreen({super.key});
@@ -55,18 +57,15 @@ class _ReposScreenState extends ConsumerState<ReposScreen> {
       ref.invalidate(connectedReposProvider);
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Connected ${connected.fullName} ($selectedBranch)'),
-          ),
+        showAppSnackBar(
+          context,
+          'Connected ${connected.fullName} ($selectedBranch)',
         );
         context.pop();
       }
     } catch (err) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to connect repo: $err')),
-        );
+        showAppSnackBar(context, 'Failed to connect repo: $err', isError: true);
       }
     }
   }
@@ -118,9 +117,10 @@ class _ReposScreenState extends ConsumerState<ReposScreen> {
                   return const Center(
                     child: Padding(
                       padding: EdgeInsets.all(24.0),
-                      child: Text(
-                        'No repositories matched your search.',
-                        style: TextStyle(color: Colors.grey),
+                      child: EmptyStateView(
+                        icon: Icons.folder_off_outlined,
+                        title: 'No matching repositories',
+                        subtitle: 'Try clearing your search or refreshing your GitHub repository list.',
                       ),
                     ),
                   );
@@ -190,21 +190,10 @@ class _ReposScreenState extends ConsumerState<ReposScreen> {
               error: (err, _) => Center(
                 child: Padding(
                   padding: const EdgeInsets.all(24.0),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.cloud_off, size: 48, color: Colors.orange),
-                      const SizedBox(height: 12),
-                      Text(
-                        'Could not load repositories:\n$err',
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 12),
-                      ElevatedButton(
-                        onPressed: () => ref.invalidate(githubReposProvider),
-                        child: const Text('Retry'),
-                      ),
-                    ],
+                  child: ErrorStateCard(
+                    title: 'Could not load repositories',
+                    message: err.toString(),
+                    onRetry: () => ref.invalidate(githubReposProvider),
                   ),
                 ),
               ),
