@@ -212,6 +212,113 @@ export const ExecutedToolStepSchema = z.object({
 });
 export type ExecutedToolStep = z.infer<typeof ExecutedToolStepSchema>;
 
+// Phase 13: Email & Calendar Connectors
+export const InboxChannelSchema = z.enum(['email', 'whatsapp']);
+export type InboxChannel = z.infer<typeof InboxChannelSchema>;
+
+export const InboxPrioritySchema = z.enum(['urgent', 'normal', 'low']);
+export type InboxPriority = z.infer<typeof InboxPrioritySchema>;
+
+export const InboxStatusSchema = z.enum(['unread', 'read', 'drafted', 'sent', 'archived']);
+export type InboxStatus = z.infer<typeof InboxStatusSchema>;
+
+export const InboxItemSchema = z.object({
+  id: z.string().uuid(),
+  userId: z.string().uuid(),
+  channel: InboxChannelSchema,
+  externalId: z.string(),
+  sender: z.string(),
+  senderEmail: z.string().nullable().optional(),
+  subjectOrChat: z.string().nullable().optional(),
+  snippet: z.string().nullable().optional(),
+  summary: z.string(),
+  priority: InboxPrioritySchema,
+  draftSubject: z.string().nullable().optional(),
+  draftReply: z.string().nullable().optional(),
+  status: InboxStatusSchema,
+  receivedAt: z.string().datetime(),
+  sentAt: z.string().datetime().nullable().optional(),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+export type InboxItem = z.infer<typeof InboxItemSchema>;
+
+export const CalendarEventSchema = z.object({
+  id: z.string().uuid(),
+  userId: z.string().uuid(),
+  externalId: z.string(),
+  title: z.string(),
+  description: z.string().nullable().optional(),
+  location: z.string().nullable().optional(),
+  startsAt: z.string().datetime(),
+  endsAt: z.string().datetime().nullable().optional(),
+  allDay: z.boolean().default(false),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+export type CalendarEvent = z.infer<typeof CalendarEventSchema>;
+
+export const ConnectorStatusSchema = z.object({
+  gmailOauthConfigured: z.boolean(),
+  gmailConnected: z.boolean(),
+  gmailEmail: z.string().nullable().optional(),
+  calendarIcsConnected: z.boolean(),
+});
+export type ConnectorStatus = z.infer<typeof ConnectorStatusSchema>;
+
+export const InboxDigestSchema = z.object({
+  connectors: ConnectorStatusSchema,
+  unreadCount: z.number().int().nonnegative(),
+  urgentCount: z.number().int().nonnegative(),
+  draftedCount: z.number().int().nonnegative(),
+  items: z.array(InboxItemSchema),
+  upcomingEvents: z.array(CalendarEventSchema),
+});
+export type InboxDigest = z.infer<typeof InboxDigestSchema>;
+
+export const ConnectCalendarIcsInputSchema = z.object({
+  icsUrl: z.string().trim().url('A valid https:// Google Calendar iCal URL is required'),
+});
+export type ConnectCalendarIcsInput = z.infer<typeof ConnectCalendarIcsInputSchema>;
+
+export const SyncInboxInputSchema = z.object({
+  includeEmail: z.boolean().default(true),
+  includeCalendar: z.boolean().default(true),
+  maxEmails: z.number().int().min(1).max(25).default(10),
+  provider: ProviderIdSchema.optional(),
+  model: ModelIdSchema.optional(),
+});
+export type SyncInboxInput = z.infer<typeof SyncInboxInputSchema>;
+
+export const DraftEmailInputSchema = z.object({
+  recipientEmail: z.string().trim().email('Valid recipient email is required'),
+  recipientName: z.string().trim().max(180).optional(),
+  subject: z.string().trim().min(1).max(240),
+  instruction: z.string().trim().min(1).max(4000).optional(),
+  bodyText: z.string().trim().min(1).max(20000).optional(),
+  provider: ProviderIdSchema.optional(),
+  model: ModelIdSchema.optional(),
+});
+export type DraftEmailInput = z.infer<typeof DraftEmailInputSchema>;
+
+export const UpdateInboxDraftInputSchema = z.object({
+  draftSubject: z.string().trim().min(1).max(240).optional(),
+  draftReply: z.string().trim().min(1).max(20000).optional(),
+  instruction: z.string().trim().min(1).max(4000).optional(),
+  provider: ProviderIdSchema.optional(),
+  model: ModelIdSchema.optional(),
+});
+export type UpdateInboxDraftInput = z.infer<typeof UpdateInboxDraftInputSchema>;
+
+export const ApproveInboxReplyInputSchema = z.object({
+  draftSubject: z.string().trim().min(1).max(240).optional(),
+  draftReply: z.string().trim().min(1).max(20000).optional(),
+  confirmed: z.literal(true, {
+    errorMap: () => ({ message: 'Explicit user confirmation is required before sending' }),
+  }),
+});
+export type ApproveInboxReplyInput = z.infer<typeof ApproveInboxReplyInputSchema>;
+
 export const AssistantChatResponseSchema = z.object({
   userMessage: AssistantMessageSchema,
   assistantMessage: AssistantMessageSchema,
@@ -220,6 +327,7 @@ export const AssistantChatResponseSchema = z.object({
   createdMemory: MemorySchema.optional(),
   createdArtifact: ArtifactSchema.optional(),
   updatedFile: PersonalFileSchema.optional(),
+  draftedInboxItem: InboxItemSchema.optional(),
   executedSteps: z.array(ExecutedToolStepSchema).optional(),
 });
 export type AssistantChatResponse = z.infer<typeof AssistantChatResponseSchema>;

@@ -11,8 +11,11 @@ import type {
   Artifact,
   AssistantChatInput,
   AssistantChatResponse,
+  CalendarEvent,
+  DraftEmailInput,
   ExecutedToolStep,
   GenerateArtifactInput,
+  InboxItem,
   Memory,
   MemoryCategory,
   PersonalFile,
@@ -86,6 +89,21 @@ export interface PersonalFileToolHandler {
   }>;
 }
 
+export interface InboxToolHandler {
+  getGmailConnectionInfo(userId: string): Promise<{ connected: boolean; email: string | null }>;
+  syncGmailInbox(
+    userId: string,
+    opts?: { maxEmails?: number; provider?: ProviderId; model?: string }
+  ): Promise<{ syncedCount: number; items: InboxItem[] }>;
+  draftNewEmail(userId: string, input: DraftEmailInput): Promise<InboxItem>;
+}
+
+export interface CalendarToolHandler {
+  isConnected(userId: string): Promise<boolean>;
+  syncCalendar(userId: string): Promise<{ syncedCount: number; events: CalendarEvent[] }>;
+  listUpcomingEvents(userId: string, limit?: number): Promise<CalendarEvent[]>;
+}
+
 export interface CodieAssistantServiceOptions {
   store: DataStore;
   assistantStore: AssistantDataStore;
@@ -95,6 +113,8 @@ export interface CodieAssistantServiceOptions {
   llmResponder?: AssistantLlmResponder;
   artifactGenerator?: ArtifactGenerator;
   fileService?: PersonalFileToolHandler;
+  inboxService?: InboxToolHandler;
+  calendarService?: CalendarToolHandler;
 }
 
 const REMINDER_PATTERNS = [
@@ -296,6 +316,15 @@ function isDocumentOrFileRequest(message: string): boolean {
   );
 }
 
+function isInboxOrCalendarRequest(message: string): boolean {
+  return (
+    /\b(check|sync|read|summarize|show|any|unread|list|what'?s\s+(on|in))\b.*\b(email|emails|gmail|inbox|calendar|schedule|events|meetings|agenda)\b/i.test(
+      message
+    ) ||
+    /\b(write|draft|compose|prepare|reply|send)\b.*\b(email|mail)\b/i.test(message)
+  );
+}
+
 function isCompoundRequest(message: string): boolean {
   const lower = message.toLowerCase();
   const hasConnector = /\b(and then|and also|,\s*then|\bthen\b)\b/.test(lower) ||
@@ -307,6 +336,7 @@ function isCompoundRequest(message: string): boolean {
   if (/\b(diagram|flowchart|doc|documentation|readme)\b/.test(lower)) matchedDomains += 1;
   if (/\b(remind|reminder|schedule|alarm)\b/.test(lower)) matchedDomains += 1;
   if (/\b(remember|memory|note)\b/.test(lower)) matchedDomains += 1;
+  if (/\b(email|inbox|gmail|calendar|meeting|events)\b/.test(lower)) matchedDomains += 1;
   if (/\b(fix|implement|refactor|pr|branch|repo)\b/.test(lower)) matchedDomains += 1;
 
   return matchedDomains >= 2;
@@ -675,6 +705,8 @@ export class CodieAssistantService {
   private readonly llmResponder: AssistantLlmResponder;
   private readonly artifactGenerator?: ArtifactGenerator;
   private readonly fileService?: PersonalFileToolHandler;
+  private readonly inboxService?: InboxToolHandler;
+  private readonly calendarService?: CalendarToolHandler;
 
   constructor(options: CodieAssistantServiceOptions) {
     this.store = options.store;
@@ -690,6 +722,8 @@ export class CodieAssistantService {
       );
     this.artifactGenerator = options.artifactGenerator;
     this.fileService = options.fileService;
+    this.inboxService = options.inboxService;
+    this.calendarService = options.calendarService;
   }
 
   private async resolveCodingProviderForUser(
@@ -828,6 +862,7 @@ export class CodieAssistantService {
     let createdMemory: Memory | undefined;
     let createdArtifact: Artifact | undefined;
     let updatedFile: PersonalFile | undefined;
+    let draftedInboxItem: InboxItem | undefined;
     let usedProvider: ProviderId | 'local' = input.provider ?? 'local';
     let usedModel: string | undefined = input.model;
     let finalMessageText = '';
@@ -844,9 +879,15 @@ export class CodieAssistantService {
         '- generate_artifact: {"prompt": string, "kind": "markdown_doc"|"mermaid_diagram", "title"?: string}',
         '- create_reminder: {"title": string, "dueAtIso"?: string, "offsetMinutes"?: number, "recurrenceRule"?: "daily"|"weekly"}',
         '- save_memory: {"content": string, "category"?: "preference"|"plan"|"contact"|"project"}',
+        '- get_inbox_digest: {}',
+        '- sync_inbox: {}',
+        '- draft_email: {"recipientEmail": string, "recipientName"?: string, "subject": string, "instruction": string}',
+        '- get_calendar: {}',
         '- create_coding_task: {"prompt": string, "repoId"?: string}',
         '- get_briefing: {}',
         '- final_answer: {"message": string}',
+        '',
+        'NOTE: Never send emails automatically. draft_email always prepares a draft requiring explicit user confirmation.',
         '',
         `User Files (${files.length}): ${JSON.stringify(files.slice(0, 12).map((f) => ({ id: f.id, name: f.name, category: f.category, version: f.version })))}`,
         `Connected Repos: ${JSON.stringify(repos.slice(0, 8).map((r) => ({ id: r.id, fullName: r.fullName })))}`,
@@ -919,6 +960,100 @@ export class CodieAssistantService {
             }
           }
           break;
+        }
+
+        if (step === 1 && isInboxOrCalendarRequest(message)) {
+          const emailMatch = /([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})/.exec(message);
+          const wantsDraft = /\b(write|draft|compose|prepare|reply|send)\b.*\b(email|mail)\b/i.test(
+            message
+          );
+          if (wantsDraft && this.inboxService) {
+            if (!emailMatch) {
+              finalMessageText =
+                'Tell me the recipient email address (e.g. "Draft an email to alex@example.com about Friday meeting") and I will prepare the draft for your review.';
+            } else {
+              const subjectMatch = /\babout\s+(.+)$/i.exec(message);
+              const subject = subjectMatch?.[1]?.trim().slice(0, 80) || 'Follow-up';
+              draftedInboxItem = await this.inboxService.draftNewEmail(userId, {
+                recipientEmail: emailMatch[1],
+                subject: subject.charAt(0).toUpperCase() + subject.slice(1),
+                instruction: message,
+                provider: input.provider,
+                model: input.model,
+              });
+              executedSteps.push({
+                tool: 'draft_email',
+                summary: `Drafted email to ${emailMatch[1]}`,
+              });
+              finalMessageText = `Prepared an email draft to **${emailMatch[1]}** (Subject: "${draftedInboxItem.draftSubject}"). Review it below and tap **Approve & Send** when ready.`;
+            }
+            break;
+          }
+
+          if (/\b(calendar|schedule|events|meetings|agenda)\b/i.test(message) && this.calendarService) {
+            const connected = await this.calendarService.isConnected(userId);
+            if (!connected) {
+              finalMessageText =
+                'Google Calendar (.ics) is not connected yet. Open Plans or Inbox to paste your Secret iCal URL.';
+            } else {
+              try {
+                await this.calendarService.syncCalendar(userId);
+              } catch {
+                // Use cached events if sync fails
+              }
+              const events = await this.calendarService.listUpcomingEvents(userId, 10);
+              executedSteps.push({
+                tool: 'get_calendar',
+                summary: `Loaded ${events.length} calendar event(s)`,
+              });
+              finalMessageText =
+                events.length === 0
+                  ? 'No upcoming events found on your synced Google Calendar.'
+                  : [
+                      `Upcoming Google Calendar Events (${events.length}):`,
+                      ...events
+                        .slice(0, 5)
+                        .map((ev) => `- ${ev.title} (${new Date(ev.startsAt).toLocaleString()})`),
+                    ].join('\n');
+            }
+            break;
+          }
+
+          if (this.inboxService) {
+            const conn = await this.inboxService.getGmailConnectionInfo(userId);
+            if (conn.connected) {
+              try {
+                await this.inboxService.syncGmailInbox(userId, {
+                  maxEmails: 5,
+                  provider: input.provider,
+                  model: input.model,
+                });
+              } catch {
+                // Use stored items
+              }
+            }
+            const items = await this.assistantStore.listInboxItemsForUser(userId, 10);
+            executedSteps.push({
+              tool: 'get_inbox_digest',
+              summary: `Loaded ${items.length} inbox item(s)`,
+            });
+            if (items.length === 0) {
+              finalMessageText = conn.connected
+                ? `Your Gmail (${conn.email}) has no unread items synced right now.`
+                : 'Gmail is not connected yet. Open the Inbox tab to connect your Gmail account.';
+            } else {
+              finalMessageText = [
+                `Inbox Summary (${items.length} item${items.length === 1 ? '' : 's'}):`,
+                ...items
+                  .slice(0, 5)
+                  .map(
+                    (it) =>
+                      `- [${it.priority.toUpperCase()}] ${it.sender}: ${it.summary}`
+                  ),
+              ].join('\n');
+            }
+            break;
+          }
         }
 
         if (reply && !isErrorNotice && reply.content.trim()) {
@@ -1163,6 +1298,137 @@ export class CodieAssistantService {
             toolOutput = { id: createdTask.id, repo: targetRepo.fullName };
             break;
           }
+          case 'get_inbox_digest': {
+            const items = await this.assistantStore.listInboxItemsForUser(userId, 12);
+            const events = this.calendarService
+              ? await this.calendarService.listUpcomingEvents(userId, 8)
+              : [];
+            executedSteps.push({
+              tool: 'get_inbox_digest',
+              summary: `Loaded ${items.length} inbox item(s) & ${events.length} event(s)`,
+            });
+            toolOutput = {
+              items: items.map((i) => ({
+                id: i.id,
+                sender: i.sender,
+                senderEmail: i.senderEmail,
+                subject: i.subjectOrChat,
+                priority: i.priority,
+                status: i.status,
+                summary: i.summary,
+              })),
+              upcomingEvents: events.map((e) => ({
+                title: e.title,
+                startsAt: e.startsAt,
+                location: e.location,
+              })),
+            };
+            break;
+          }
+          case 'sync_inbox': {
+            const emailRes = this.inboxService
+              ? await this.inboxService
+                  .syncGmailInbox(userId, {
+                    maxEmails: 10,
+                    provider: input.provider,
+                    model: input.model,
+                  })
+                  .catch((err) => ({
+                    syncedCount: 0,
+                    items: [],
+                    error: err instanceof Error ? err.message : 'Gmail sync skipped',
+                  }))
+              : { syncedCount: 0, items: [] };
+            const calRes =
+              this.calendarService && (await this.calendarService.isConnected(userId))
+                ? await this.calendarService.syncCalendar(userId).catch(() => ({
+                    syncedCount: 0,
+                    events: [],
+                  }))
+                : { syncedCount: 0, events: [] };
+            executedSteps.push({
+              tool: 'sync_inbox',
+              summary: `Synced ${emailRes.syncedCount} email(s) & ${calRes.syncedCount} calendar event(s)`,
+            });
+            toolOutput = {
+              emailSynced: emailRes.syncedCount,
+              calendarSynced: calRes.syncedCount,
+              items: emailRes.items.slice(0, 6).map((i) => ({
+                id: i.id,
+                sender: i.sender,
+                subject: i.subjectOrChat,
+                priority: i.priority,
+                summary: i.summary,
+              })),
+            };
+            break;
+          }
+          case 'draft_email': {
+            if (!this.inboxService) {
+              toolOutput = { error: 'Inbox service unavailable.' };
+              break;
+            }
+            const recipientEmail =
+              typeof parsedAction.args.recipientEmail === 'string'
+                ? parsedAction.args.recipientEmail.trim()
+                : '';
+            if (!recipientEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
+              toolOutput = { error: 'Valid recipientEmail is required to draft an email.' };
+              break;
+            }
+            const subject =
+              typeof parsedAction.args.subject === 'string' && parsedAction.args.subject.trim()
+                ? parsedAction.args.subject.trim()
+                : 'Follow-up';
+            draftedInboxItem = await this.inboxService.draftNewEmail(userId, {
+              recipientEmail,
+              recipientName:
+                typeof parsedAction.args.recipientName === 'string'
+                  ? parsedAction.args.recipientName
+                  : undefined,
+              subject,
+              instruction:
+                typeof parsedAction.args.instruction === 'string'
+                  ? parsedAction.args.instruction
+                  : message,
+              bodyText:
+                typeof parsedAction.args.bodyText === 'string'
+                  ? parsedAction.args.bodyText
+                  : undefined,
+              provider: input.provider,
+              model: input.model,
+            });
+            executedSteps.push({
+              tool: 'draft_email',
+              summary: `Drafted email to ${recipientEmail}`,
+            });
+            toolOutput = {
+              id: draftedInboxItem.id,
+              recipientEmail,
+              subject: draftedInboxItem.draftSubject,
+              status: draftedInboxItem.status,
+              requiresUserApprovalToSend: true,
+            };
+            break;
+          }
+          case 'get_calendar': {
+            if (!this.calendarService) {
+              toolOutput = { error: 'Calendar service unavailable.' };
+              break;
+            }
+            const events = await this.calendarService.listUpcomingEvents(userId, 12);
+            executedSteps.push({
+              tool: 'get_calendar',
+              summary: `Loaded ${events.length} calendar event(s)`,
+            });
+            toolOutput = events.map((e) => ({
+              title: e.title,
+              startsAt: e.startsAt,
+              endsAt: e.endsAt,
+              location: e.location,
+            }));
+            break;
+          }
           case 'get_briefing': {
             executedSteps.push({
               tool: 'get_briefing',
@@ -1199,15 +1465,17 @@ export class CodieAssistantService {
           : 'Processed your request.';
     }
 
-    const resolvedIntent = createdArtifact
-      ? 'artifact'
-      : createdTask
-        ? 'coding'
-        : createdReminder
-          ? 'reminder'
-          : createdMemory
-            ? 'memory'
-            : 'chat';
+    const resolvedIntent = draftedInboxItem || isInboxOrCalendarRequest(message)
+      ? 'inbox'
+      : createdArtifact
+        ? 'artifact'
+        : createdTask
+          ? 'coding'
+          : createdReminder
+            ? 'reminder'
+            : createdMemory
+              ? 'memory'
+              : 'chat';
 
     const userMessage = await this.assistantStore.createAssistantMessage({
       userId,
@@ -1231,6 +1499,14 @@ export class CodieAssistantService {
         ...(executedSteps.length > 0 ? { executedSteps } : {}),
         ...(createdArtifact ? { artifactId: createdArtifact.id, kind: createdArtifact.kind } : {}),
         ...(updatedFile ? { fileId: updatedFile.id, fileName: updatedFile.name, fileVersion: updatedFile.version } : {}),
+        ...(draftedInboxItem
+          ? {
+              inboxItemId: draftedInboxItem.id,
+              draftSubject: draftedInboxItem.draftSubject,
+              recipientEmail: draftedInboxItem.senderEmail,
+              draftStatus: draftedInboxItem.status,
+            }
+          : {}),
         ...(createdTask ? { taskId: createdTask.id, repoFullName: createdTask.repoFullName } : {}),
         ...(createdReminder ? { reminderId: createdReminder.id, dueAt: createdReminder.dueAt } : {}),
         ...(createdMemory ? { memoryId: createdMemory.id, category: createdMemory.category } : {}),
@@ -1245,6 +1521,7 @@ export class CodieAssistantService {
       ...(createdMemory ? { createdMemory } : {}),
       ...(createdArtifact ? { createdArtifact } : {}),
       ...(updatedFile ? { updatedFile } : {}),
+      ...(draftedInboxItem ? { draftedInboxItem } : {}),
       ...(executedSteps.length > 0 ? { executedSteps } : {}),
     };
   }
@@ -1347,8 +1624,12 @@ export class CodieAssistantService {
       }
     }
 
-    // 0b. Compound multi-step or general document workflows run through the tool loop
-    if (isDocumentOrFileRequest(message) || isCompoundRequest(message)) {
+    // 0b. Compound multi-step, document, or inbox/calendar workflows run through the tool loop
+    if (
+      isDocumentOrFileRequest(message) ||
+      isInboxOrCalendarRequest(message) ||
+      isCompoundRequest(message)
+    ) {
       return this.handleMultiStepToolLoop(userId, input);
     }
 

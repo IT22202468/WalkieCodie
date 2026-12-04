@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, timestamp, bigint, jsonb, integer } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, text, timestamp, bigint, jsonb, integer, boolean } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 
 // Users table
@@ -227,6 +227,46 @@ export const personalFiles = pgTable('personal_files', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
+// Sanitized inbox items from Gmail OAuth & future WhatsApp capture (Phases 13-14)
+export const inboxItems = pgTable('inbox_items', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  channel: text('channel').notNull().default('email'), // 'email' | 'whatsapp'
+  externalId: text('external_id').notNull(),
+  sender: text('sender').notNull(),
+  senderEmail: text('sender_email'),
+  subjectOrChat: text('subject_or_chat'),
+  snippet: text('snippet'),
+  summary: text('summary').notNull(),
+  priority: text('priority').notNull().default('normal'), // 'urgent' | 'normal' | 'low'
+  draftSubject: text('draft_subject'),
+  draftReply: text('draft_reply'),
+  status: text('status').notNull().default('unread'), // 'unread' | 'read' | 'drafted' | 'sent' | 'archived'
+  receivedAt: timestamp('received_at', { withTimezone: true }).defaultNow().notNull(),
+  sentAt: timestamp('sent_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+// Synced Google Calendar .ics events (Phase 13)
+export const calendarEvents = pgTable('calendar_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  externalId: text('external_id').notNull(),
+  title: text('title').notNull(),
+  description: text('description'),
+  location: text('location'),
+  startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
+  endsAt: timestamp('ends_at', { withTimezone: true }),
+  allDay: boolean('all_day').default(false).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
 export const cliRunsRelations = relations(cliRuns, ({ one }) => ({
   user: one(users, {
     fields: [cliRuns.userId],
@@ -273,6 +313,20 @@ export const personalFilesRelations = relations(personalFiles, ({ one }) => ({
   }),
 }));
 
+export const inboxItemsRelations = relations(inboxItems, ({ one }) => ({
+  user: one(users, {
+    fields: [inboxItems.userId],
+    references: [users.id],
+  }),
+}));
+
+export const calendarEventsRelations = relations(calendarEvents, ({ one }) => ({
+  user: one(users, {
+    fields: [calendarEvents.userId],
+    references: [users.id],
+  }),
+}));
+
 export type UserRow = typeof users.$inferSelect;
 export type NewUserRow = typeof users.$inferInsert;
 export type UserCredentialRow = typeof userCredentials.$inferSelect;
@@ -297,3 +351,7 @@ export type ArtifactRow = typeof artifacts.$inferSelect;
 export type NewArtifactRow = typeof artifacts.$inferInsert;
 export type PersonalFileRow = typeof personalFiles.$inferSelect;
 export type NewPersonalFileRow = typeof personalFiles.$inferInsert;
+export type InboxItemRow = typeof inboxItems.$inferSelect;
+export type NewInboxItemRow = typeof inboxItems.$inferInsert;
+export type CalendarEventRow = typeof calendarEvents.$inferSelect;
+export type NewCalendarEventRow = typeof calendarEvents.$inferInsert;

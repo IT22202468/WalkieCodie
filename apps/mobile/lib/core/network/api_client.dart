@@ -511,4 +511,147 @@ class ApiClient {
   Future<void> deletePersonalFile(String id) async {
     await dio.delete('/files/$id');
   }
+
+  // Phase 13: Email & Calendar Connectors
+  Future<ConnectorStatusModel> getConnectorStatus() async {
+    final response = await dio.get('/inbox/connectors/status');
+    return ConnectorStatusModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<String> getGoogleInboxConnectUrl({
+    String redirectUri = 'walkiecodie://inbox/callback',
+  }) async {
+    final response = await dio.get(
+      '/inbox/google/connect',
+      queryParameters: {'redirect_uri': redirectUri},
+    );
+    return (response.data as Map<String, dynamic>)['authorizeUrl'] as String;
+  }
+
+  Future<void> disconnectGoogleInbox() async {
+    await dio.delete('/inbox/google/disconnect');
+  }
+
+  Future<Map<String, dynamic>> connectCalendarIcs(String icsUrl) async {
+    final response = await dio.post(
+      '/calendar/ics/connect',
+      data: {'icsUrl': icsUrl},
+    );
+    return response.data as Map<String, dynamic>;
+  }
+
+  Future<void> disconnectCalendarIcs() async {
+    await dio.delete('/calendar/ics/disconnect');
+  }
+
+  Future<Map<String, dynamic>> syncCalendar() async {
+    final response = await dio.post('/calendar/sync');
+    return response.data as Map<String, dynamic>;
+  }
+
+  Future<List<CalendarEventModel>> getCalendarEvents() async {
+    final response = await dio.get('/calendar/events');
+    final list = (response.data as Map<String, dynamic>)['events'] as List<dynamic>? ?? const [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(CalendarEventModel.fromJson)
+        .toList();
+  }
+
+  Future<Map<String, dynamic>> syncInbox({
+    bool includeEmail = true,
+    bool includeCalendar = true,
+    String? provider,
+    String? model,
+  }) async {
+    final response = await dio.post(
+      '/inbox/sync',
+      data: {
+        'includeEmail': includeEmail,
+        'includeCalendar': includeCalendar,
+        if (provider != null && provider.isNotEmpty) 'provider': provider,
+        if (model != null && model.isNotEmpty) 'model': model,
+      },
+    );
+    return response.data as Map<String, dynamic>;
+  }
+
+  Future<InboxDigestModel> getInboxDigest() async {
+    final response = await dio.get('/inbox/digest');
+    return InboxDigestModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<InboxItemModel> draftEmail({
+    required String recipientEmail,
+    String? recipientName,
+    required String subject,
+    String? instruction,
+    String? bodyText,
+    String? provider,
+    String? model,
+  }) async {
+    final response = await dio.post(
+      '/inbox/draft',
+      data: {
+        'recipientEmail': recipientEmail,
+        if (recipientName != null && recipientName.trim().isNotEmpty)
+          'recipientName': recipientName.trim(),
+        'subject': subject,
+        if (instruction != null && instruction.trim().isNotEmpty)
+          'instruction': instruction.trim(),
+        if (bodyText != null && bodyText.trim().isNotEmpty)
+          'bodyText': bodyText.trim(),
+        if (provider != null && provider.isNotEmpty) 'provider': provider,
+        if (model != null && model.isNotEmpty) 'model': model,
+      },
+    );
+    return InboxItemModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<InboxItemModel> updateInboxDraft(
+    String id, {
+    String? draftSubject,
+    String? draftReply,
+    String? instruction,
+    String? provider,
+    String? model,
+  }) async {
+    final response = await dio.post(
+      '/inbox/$id/draft',
+      data: {
+        if (draftSubject != null && draftSubject.trim().isNotEmpty)
+          'draftSubject': draftSubject.trim(),
+        if (draftReply != null && draftReply.trim().isNotEmpty)
+          'draftReply': draftReply.trim(),
+        if (instruction != null && instruction.trim().isNotEmpty)
+          'instruction': instruction.trim(),
+        if (provider != null && provider.isNotEmpty) 'provider': provider,
+        if (model != null && model.isNotEmpty) 'model': model,
+      },
+    );
+    return InboxItemModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<InboxItemModel> approveAndSendInboxReply(
+    String id, {
+    String? draftSubject,
+    String? draftReply,
+  }) async {
+    final response = await dio.post(
+      '/inbox/$id/approve-reply',
+      data: {
+        if (draftSubject != null && draftSubject.trim().isNotEmpty)
+          'draftSubject': draftSubject.trim(),
+        if (draftReply != null && draftReply.trim().isNotEmpty)
+          'draftReply': draftReply.trim(),
+        'confirmed': true,
+      },
+    );
+    return InboxItemModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<InboxItemModel> markInboxItemRead(String id) async {
+    final response = await dio.post('/inbox/$id/mark-read');
+    return InboxItemModel.fromJson(response.data as Map<String, dynamic>);
+  }
 }

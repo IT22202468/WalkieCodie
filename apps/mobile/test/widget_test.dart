@@ -24,7 +24,9 @@ import 'package:mobile/screens/auth/connect_copilot_screen.dart';
 import 'package:mobile/screens/auth/connect_gemini_screen.dart';
 import 'package:mobile/screens/codie/artifact_detail_screen.dart';
 import 'package:mobile/screens/codie/artifacts_screen.dart';
+import 'package:mobile/screens/codie/inbox_screen.dart';
 import 'package:mobile/screens/codie/personal_files_screen.dart';
+import 'package:mobile/screens/codie/reminders_tab.dart';
 import 'package:mobile/screens/dashboard/repos_screen.dart';
 import 'package:mobile/screens/dashboard/usage_screen.dart';
 import 'package:mobile/screens/task/task_detail_screen.dart';
@@ -1024,5 +1026,92 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('My Documents'), findsOneWidget);
     expect(find.text('Nipun_CV.md'), findsOneWidget);
+  });
+
+  testWidgets('InboxScreen renders Gmail OAuth/Calendar connectors, urgent email, and Approve & Send', (
+    WidgetTester tester,
+  ) async {
+    final digest = InboxDigestModel(
+      connectors: const ConnectorStatusModel(
+        gmailOauthConfigured: true,
+        gmailConnected: true,
+        gmailEmail: 'nipun@gmail.com',
+        calendarIcsConnected: true,
+      ),
+      unreadCount: 1,
+      urgentCount: 1,
+      draftedCount: 1,
+      items: [
+        InboxItemModel(
+          id: 'inbox-1',
+          userId: 'user-1',
+          channel: 'email',
+          externalId: 'gmail-1',
+          sender: 'Alice Fernando',
+          senderEmail: 'alice@example.com',
+          subjectOrChat: 'Release Window Confirmation',
+          summary: 'Alice asks to confirm the deployment window before 5pm.',
+          priority: 'urgent',
+          draftSubject: 'Re: Release Window Confirmation',
+          draftReply: 'Hi Alice,\n\nConfirmed for 4pm.\n\nBest,\nNipun',
+          status: 'drafted',
+          receivedAt: DateTime.parse('2026-12-04T02:00:00Z'),
+          createdAt: DateTime.parse('2026-12-04T02:00:00Z'),
+          updatedAt: DateTime.parse('2026-12-04T02:00:00Z'),
+        ),
+      ],
+      upcomingEvents: [
+        CalendarEventModel(
+          id: 'cal-1',
+          userId: 'user-1',
+          externalId: 'evt-1',
+          title: 'Product Design Review',
+          startsAt: DateTime.parse('2026-12-04T10:00:00Z'),
+        ),
+      ],
+    );
+
+    final sharedOverrides = [
+      inboxDigestProvider.overrideWith((ref) async => digest),
+      connectorStatusProvider.overrideWith((ref) async => digest.connectors),
+      calendarEventsProvider.overrideWith((ref) async => digest.upcomingEvents),
+      remindersProvider.overrideWith((ref) async => const []),
+    ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: sharedOverrides,
+        child: const MaterialApp(home: InboxScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Inbox & Email'), findsOneWidget);
+    expect(find.text('nipun@gmail.com'), findsOneWidget);
+    expect(find.text('Private iCal feed connected'), findsNothing);
+    expect(find.text('URGENT'), findsOneWidget);
+    expect(find.text('Release Window Confirmation'), findsOneWidget);
+    expect(find.text('Approve & Send'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Approve & Send'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Approve & Send'));
+    await tester.pumpAndSettle();
+    expect(find.text('Confirm & Send Email'), findsOneWidget);
+    expect(find.text('To: alice@example.com'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: sharedOverrides,
+        child: const MaterialApp(home: Scaffold(body: RemindersTab())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Google Calendar (.ics)'), findsOneWidget);
+    expect(find.text('Private iCal feed connected'), findsOneWidget);
+    expect(find.text('Upcoming Google Calendar'), findsOneWidget);
+    expect(find.text('Product Design Review'), findsOneWidget);
   });
 }

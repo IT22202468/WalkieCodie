@@ -3,11 +3,14 @@ import {
   artifacts,
   asc,
   assistantMessages,
+  calendarEvents,
   cliRuns,
   desc,
   devicePushTokens,
   eq,
+  gte,
   inArray,
+  inboxItems,
   lte,
   memories,
   personalFiles,
@@ -26,11 +29,16 @@ import type {
   AssistantIntent,
   AssistantMessage,
   AssistantRole,
+  CalendarEvent,
   CliRunRecord,
   ConnectRepoInput,
   CreateMemoryInput,
   CreateReminderInput,
   DevicePushToken,
+  InboxChannel,
+  InboxItem,
+  InboxPriority,
+  InboxStatus,
   Memory,
   MemoryCategory,
   PersonalFile,
@@ -55,9 +63,12 @@ import type {
 import {
   computeSnoozedDueAt,
   type AssistantDataStore,
+  type ConnectorProvider,
   type CreateArtifactRecordInput,
   type CreateAssistantMessageInput,
   type CreatePersonalFileRecordInput,
+  type UpsertCalendarEventInput,
+  type UpsertInboxItemInput,
 } from './codie-store.js';
 
 export interface UpsertGitHubUserInput {
@@ -291,6 +302,44 @@ function toPersonalFileDto(
   };
 }
 
+function toInboxItemDto(row: typeof inboxItems.$inferSelect): InboxItem {
+  return {
+    id: row.id,
+    userId: row.userId,
+    channel: row.channel as InboxChannel,
+    externalId: row.externalId,
+    sender: row.sender,
+    senderEmail: row.senderEmail ?? null,
+    subjectOrChat: row.subjectOrChat ?? null,
+    snippet: row.snippet ?? null,
+    summary: row.summary,
+    priority: row.priority as InboxPriority,
+    draftSubject: row.draftSubject ?? null,
+    draftReply: row.draftReply ?? null,
+    status: row.status as InboxStatus,
+    receivedAt: row.receivedAt.toISOString(),
+    sentAt: row.sentAt ? row.sentAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+function toCalendarEventDto(row: typeof calendarEvents.$inferSelect): CalendarEvent {
+  return {
+    id: row.id,
+    userId: row.userId,
+    externalId: row.externalId,
+    title: row.title,
+    description: row.description ?? null,
+    location: row.location ?? null,
+    startsAt: row.startsAt.toISOString(),
+    endsAt: row.endsAt ? row.endsAt.toISOString() : null,
+    allDay: row.allDay,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
 export class DrizzleDataStore
   implements DataStore, CliRunStore, AssistantDataStore
 {
@@ -397,7 +446,16 @@ export class DrizzleDataStore
         createdAt: userCredentials.createdAt,
       })
       .from(userCredentials)
-      .where(eq(userCredentials.userId, userId))
+      .where(
+        and(
+          eq(userCredentials.userId, userId),
+          inArray(userCredentials.provider, [
+            'github_copilot',
+            'claude_routine',
+            'gemini_antigravity',
+          ])
+        )
+      )
       .orderBy(desc(userCredentials.createdAt));
 
     return rows.map((row) => ({
@@ -1136,6 +1194,242 @@ export class DrizzleDataStore
       .returning({ id: personalFiles.id });
 
     return deleted.length > 0;
+  }
+
+  async upsertConnectorSecret(
+    userId: string,
+    provider: ConnectorProvider,
+    encryptedSecret: string
+  ): Promise<void> {
+    const [existing] = await this.db
+      .select({ id: userCredentials.id })
+      .from(userCredentials)
+      .where(and(eq(userCredentials.userId, userId), eq(userCredentials.provider, provider)))
+      .limit(1);
+
+    if (existing) {
+      await this.db
+        .update(userCredentials)
+        .set({ encryptedSecret })
+        .where(eq(userCredentials.id, existing.id));
+      return;
+    }
+
+    await this.db.insert(userCredentials).values({
+      userId,
+      provider,
+      encryptedSecret,
+    });
+  }
+
+  async getEncryptedConnectorSecret(
+    userId: string,
+    provider: ConnectorProvider
+  ): Promise<string | null> {
+    const [row] = await this.db
+      .select({ encryptedSecret: userCredentials.encryptedSecret })
+      .from(userCredentials)
+      .where(and(eq(userCredentials.userId, userId), eq(userCredentials.provider, provider)))
+      .limit(1);
+
+    return row?.encryptedSecret ?? null;
+  }
+
+  async deleteConnectorSecret(
+    userId: string,
+    provider: ConnectorProvider
+  ): Promise<boolean> {
+    const deleted = await this.db
+      .delete(userCredentials)
+      .where(and(eq(userCredentials.userId, userId), eq(userCredentials.provider, provider)))
+      .returning({ id: userCredentials.id });
+
+    return deleted.length > 0;
+  }
+
+  async upsertInboxItem(input: UpsertInboxItemInput): Promise<InboxItem> {
+    const [existing] = await this.db
+      .select()
+      .from(inboxItems)
+      .where(
+        and(
+          eq(inboxItems.userId, input.userId),
+          eq(inboxItems.channel, input.channel),
+          eq(inboxItems.externalId, input.externalId)
+        )
+      )
+      .limit(1);
+
+    if (existing) {
+      const [updated] = await this.db
+        .update(inboxItems)
+        .set({
+          sender: input.sender,
+          senderEmail: input.senderEmail ?? existing.senderEmail,
+          subjectOrChat: input.subjectOrChat ?? existing.subjectOrChat,
+          snippet: input.snippet ?? existing.snippet,
+          summary: input.summary,
+          priority: input.priority,
+          ...(input.draftSubject !== undefined ? { draftSubject: input.draftSubject } : {}),
+          ...(input.draftReply !== undefined ? { draftReply: input.draftReply } : {}),
+          ...(input.status !== undefined && existing.status !== 'sent'
+            ? { status: input.status }
+            : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(inboxItems.id, existing.id))
+        .returning();
+
+      return toInboxItemDto(updated);
+    }
+
+    const [created] = await this.db
+      .insert(inboxItems)
+      .values({
+        userId: input.userId,
+        channel: input.channel,
+        externalId: input.externalId,
+        sender: input.sender,
+        senderEmail: input.senderEmail ?? null,
+        subjectOrChat: input.subjectOrChat ?? null,
+        snippet: input.snippet ?? null,
+        summary: input.summary,
+        priority: input.priority,
+        draftSubject: input.draftSubject ?? null,
+        draftReply: input.draftReply ?? null,
+        status: input.status ?? (input.draftReply ? 'drafted' : 'unread'),
+        receivedAt: input.receivedAt ?? new Date(),
+      })
+      .returning();
+
+    return toInboxItemDto(created);
+  }
+
+  async listInboxItemsForUser(userId: string, limit = 50): Promise<InboxItem[]> {
+    const rows = await this.db
+      .select()
+      .from(inboxItems)
+      .where(eq(inboxItems.userId, userId))
+      .orderBy(desc(inboxItems.receivedAt))
+      .limit(limit);
+
+    return rows.map(toInboxItemDto);
+  }
+
+  async findInboxItemForUser(id: string, userId: string): Promise<InboxItem | null> {
+    const [row] = await this.db
+      .select()
+      .from(inboxItems)
+      .where(and(eq(inboxItems.id, id), eq(inboxItems.userId, userId)))
+      .limit(1);
+
+    return row ? toInboxItemDto(row) : null;
+  }
+
+  async updateInboxItem(
+    id: string,
+    userId: string,
+    update: {
+      draftSubject?: string | null;
+      draftReply?: string | null;
+      status?: InboxStatus;
+      sentAt?: Date | null;
+    }
+  ): Promise<InboxItem | null> {
+    const [updated] = await this.db
+      .update(inboxItems)
+      .set({
+        ...(update.draftSubject !== undefined ? { draftSubject: update.draftSubject } : {}),
+        ...(update.draftReply !== undefined ? { draftReply: update.draftReply } : {}),
+        ...(update.status !== undefined ? { status: update.status } : {}),
+        ...(update.sentAt !== undefined ? { sentAt: update.sentAt } : {}),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(inboxItems.id, id), eq(inboxItems.userId, userId)))
+      .returning();
+
+    return updated ? toInboxItemDto(updated) : null;
+  }
+
+  async upsertCalendarEvents(
+    userId: string,
+    events: UpsertCalendarEventInput[]
+  ): Promise<CalendarEvent[]> {
+    const results: CalendarEvent[] = [];
+    for (const ev of events) {
+      const [existing] = await this.db
+        .select({ id: calendarEvents.id })
+        .from(calendarEvents)
+        .where(
+          and(
+            eq(calendarEvents.userId, userId),
+            eq(calendarEvents.externalId, ev.externalId)
+          )
+        )
+        .limit(1);
+
+      if (existing) {
+        const [updated] = await this.db
+          .update(calendarEvents)
+          .set({
+            title: ev.title,
+            description: ev.description ?? null,
+            location: ev.location ?? null,
+            startsAt: ev.startsAt,
+            endsAt: ev.endsAt ?? null,
+            allDay: ev.allDay ?? false,
+            updatedAt: new Date(),
+          })
+          .where(eq(calendarEvents.id, existing.id))
+          .returning();
+        results.push(toCalendarEventDto(updated));
+      } else {
+        const [inserted] = await this.db
+          .insert(calendarEvents)
+          .values({
+            userId,
+            externalId: ev.externalId,
+            title: ev.title,
+            description: ev.description ?? null,
+            location: ev.location ?? null,
+            startsAt: ev.startsAt,
+            endsAt: ev.endsAt ?? null,
+            allDay: ev.allDay ?? false,
+          })
+          .returning();
+        results.push(toCalendarEventDto(inserted));
+      }
+    }
+
+    return results.sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  }
+
+  async listCalendarEventsForUser(
+    userId: string,
+    fromDate?: Date
+  ): Promise<CalendarEvent[]> {
+    const rows = await this.db
+      .select()
+      .from(calendarEvents)
+      .where(
+        fromDate
+          ? and(
+              eq(calendarEvents.userId, userId),
+              gte(calendarEvents.startsAt, fromDate)
+            )
+          : eq(calendarEvents.userId, userId)
+      )
+      .orderBy(asc(calendarEvents.startsAt));
+
+    return rows.map(toCalendarEventDto);
+  }
+
+  async deleteCalendarEventsForUser(userId: string): Promise<number> {
+    const deleted = await this.db
+      .delete(calendarEvents)
+      .where(eq(calendarEvents.userId, userId))
+      .returning({ id: calendarEvents.id });
+    return deleted.length;
   }
 }
 

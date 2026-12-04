@@ -9,6 +9,7 @@ import '../screens/auth/login_screen.dart';
 import '../screens/codie/artifact_detail_screen.dart';
 import '../screens/codie/artifacts_screen.dart';
 import '../screens/codie/codie_home_shell.dart';
+import '../screens/codie/inbox_screen.dart';
 import '../screens/codie/memories_screen.dart';
 import '../screens/codie/personal_files_screen.dart';
 import '../screens/dashboard/repos_screen.dart';
@@ -51,6 +52,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/memories',
         builder: (context, state) => const MemoriesScreen(),
+      ),
+      GoRoute(
+        path: '/inbox',
+        builder: (context, state) => const InboxScreen(),
       ),
       GoRoute(
         path: '/artifacts',

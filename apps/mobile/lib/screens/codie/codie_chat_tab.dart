@@ -11,6 +11,7 @@ import '../../providers/credentials_provider.dart';
 import '../../providers/repos_provider.dart';
 import '../../widgets/markdown_doc_view.dart';
 import '../../widgets/state_views.dart';
+import 'inbox_screen.dart';
 import 'personal_files_screen.dart';
 
 class CodieChatTab extends ConsumerStatefulWidget {
@@ -440,6 +441,13 @@ class _MessageBubble extends ConsumerWidget {
                 ref: ref,
               ),
             ],
+            if (!isUser && message.linkedInboxItemId != null) ...[
+              const SizedBox(height: 8),
+              _InlineInboxDraftCard(
+                inboxItemId: message.linkedInboxItemId!,
+                ref: ref,
+              ),
+            ],
           ],
         ),
       ),
@@ -781,6 +789,149 @@ class _InlinePersonalFilePreview extends StatelessWidget {
             'Tap to open updated file',
             style: TextStyle(fontSize: 12, color: Colors.blueAccent),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InlineInboxDraftCard extends StatelessWidget {
+  final String inboxItemId;
+  final WidgetRef ref;
+
+  const _InlineInboxDraftCard({
+    required this.inboxItemId,
+    required this.ref,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final digestAsync = ref.watch(inboxDigestProvider);
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: colorScheme.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: colorScheme.outlineVariant),
+      ),
+      child: digestAsync.when(
+        data: (digest) {
+          InboxItemModel? matched;
+          for (final item in digest.items) {
+            if (item.id == inboxItemId) {
+              matched = item;
+              break;
+            }
+          }
+          if (matched == null) {
+            return OutlinedButton.icon(
+              onPressed: () => context.push('/inbox'),
+              icon: const Icon(Icons.inbox_outlined, size: 16),
+              label: const Text('Open Inbox Draft'),
+            );
+          }
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(
+                    Icons.drafts_outlined,
+                    size: 16,
+                    color: Colors.blueAccent,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      matched.draftSubject ??
+                          matched.subjectOrChat ??
+                          'Email Draft',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  Chip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                      matched.status.toUpperCase(),
+                      style: const TextStyle(fontSize: 10),
+                    ),
+                  ),
+                ],
+              ),
+              if (matched.senderEmail != null) ...[
+                const SizedBox(height: 2),
+                Text(
+                  'To: ${matched.senderEmail}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+              if (matched.draftReply != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  matched.draftReply!,
+                  maxLines: 4,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ],
+              const SizedBox(height: 8),
+              if (!matched.isSent)
+                FilledButton.icon(
+                  onPressed: () async {
+                    final sent = await showApproveAndSendEmailDialog(
+                      context,
+                      ref,
+                      matched!,
+                    );
+                    if (sent != null && context.mounted) {
+                      showAppSnackBar(
+                        context,
+                        'Sent email to ${sent.senderEmail ?? sent.sender}.',
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.send, size: 16),
+                  label: const Text('Approve & Send'),
+                )
+              else
+                const Text(
+                  'Email sent',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.green,
+                  ),
+                ),
+            ],
+          );
+        },
+        loading: () => const Row(
+          children: [
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            SizedBox(width: 8),
+            Text('Loading email draft...', style: TextStyle(fontSize: 12)),
+          ],
+        ),
+        error: (_, _) => OutlinedButton.icon(
+          onPressed: () => context.push('/inbox'),
+          icon: const Icon(Icons.inbox_outlined, size: 16),
+          label: const Text('Review Draft in Inbox'),
         ),
       ),
     );

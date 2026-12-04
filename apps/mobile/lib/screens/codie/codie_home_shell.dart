@@ -9,6 +9,7 @@ import '../../providers/repos_provider.dart';
 import '../../providers/tasks_provider.dart';
 import '../dashboard/dashboard_screen.dart';
 import 'codie_chat_tab.dart';
+import 'inbox_screen.dart';
 import 'reminders_tab.dart';
 
 class CodieHomeShell extends ConsumerStatefulWidget {
@@ -29,14 +30,14 @@ class _CodieHomeShellState extends ConsumerState<CodieHomeShell> {
   @override
   void initState() {
     super.initState();
-    _currentIndex = widget.initialTab.clamp(0, 2);
+    _currentIndex = widget.initialTab.clamp(0, 3);
   }
 
   @override
   void didUpdateWidget(covariant CodieHomeShell oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.initialTab != oldWidget.initialTab) {
-      _currentIndex = widget.initialTab.clamp(0, 2);
+      _currentIndex = widget.initialTab.clamp(0, 3);
     }
   }
 
@@ -50,6 +51,9 @@ class _CodieHomeShellState extends ConsumerState<CodieHomeShell> {
     ref.invalidate(memoriesProvider);
     ref.invalidate(artifactsProvider);
     ref.invalidate(personalFilesProvider);
+    ref.invalidate(connectorStatusProvider);
+    ref.invalidate(inboxDigestProvider);
+    ref.invalidate(calendarEventsProvider);
   }
 
   @override
@@ -98,10 +102,11 @@ class _CodieHomeShellState extends ConsumerState<CodieHomeShell> {
       ),
       body: switch (_currentIndex) {
         0 => CodieChatTab(
-            onOpenPlans: () => setState(() => _currentIndex = 2),
+            onOpenPlans: () => setState(() => _currentIndex = 3),
             onOpenCoding: () => setState(() => _currentIndex = 1),
           ),
         1 => const DashboardBody(),
+        2 => const InboxTabBody(),
         _ => const RemindersTab(),
       },
       bottomNavigationBar: NavigationBar(
@@ -117,6 +122,11 @@ class _CodieHomeShellState extends ConsumerState<CodieHomeShell> {
             icon: Icon(Icons.terminal_outlined),
             selectedIcon: Icon(Icons.terminal),
             label: 'Coding',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.inbox_outlined),
+            selectedIcon: Icon(Icons.inbox),
+            label: 'Inbox',
           ),
           NavigationDestination(
             icon: Icon(Icons.event_note_outlined),

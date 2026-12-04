@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/ui/app_messenger.dart';
 import '../../models/codie_models.dart';
+import '../../providers/api_provider.dart';
 import '../../providers/codie_provider.dart';
 import '../../widgets/state_views.dart';
+import 'inbox_screen.dart';
 
 class RemindersTab extends ConsumerStatefulWidget {
   const RemindersTab({super.key});
@@ -28,20 +30,28 @@ class _RemindersTabState extends ConsumerState<RemindersTab> {
   @override
   Widget build(BuildContext context) {
     final remindersAsync = ref.watch(remindersProvider);
+    final calendarAsync = ref.watch(calendarEventsProvider);
+    final connectorAsync = ref.watch(connectorStatusProvider);
+    final isCalendarConnected =
+        connectorAsync.asData?.value.calendarIcsConnected ?? false;
+    final colorScheme = Theme.of(context).colorScheme;
 
     return RefreshIndicator(
       onRefresh: () async {
         ref.invalidate(remindersProvider);
+        ref.invalidate(calendarEventsProvider);
+        ref.invalidate(connectorStatusProvider);
       },
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
-                'Plans & Reminders',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              const Expanded(
+                child: Text(
+                  'Plans & Reminders',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                ),
               ),
               FilledButton.icon(
                 onPressed: _openCreateDialog,
@@ -49,6 +59,172 @@ class _RemindersTabState extends ConsumerState<RemindersTab> {
                 label: const Text('New Plan'),
               ),
             ],
+          ),
+          const SizedBox(height: 12),
+          Card(
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.calendar_month_outlined,
+                        size: 20,
+                        color: Colors.teal,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Google Calendar (.ics)',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            Text(
+                              isCalendarConnected
+                                  ? 'Private iCal feed connected'
+                                  : 'Paste Secret address in iCal format',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (isCalendarConnected) ...[
+                        IconButton(
+                          tooltip: 'Sync Calendar',
+                          onPressed: () async {
+                            try {
+                              await ref.read(apiClientProvider).syncCalendar();
+                              ref.invalidate(calendarEventsProvider);
+                              if (context.mounted) {
+                                showAppSnackBar(
+                                  context,
+                                  'Google Calendar synced.',
+                                );
+                              }
+                            } catch (err) {
+                              if (context.mounted) {
+                                showAppSnackBar(
+                                  context,
+                                  formatApiError(err),
+                                  isError: true,
+                                );
+                              }
+                            }
+                          },
+                          icon: const Icon(Icons.sync, size: 18),
+                        ),
+                        TextButton(
+                          onPressed: () async {
+                            await ref
+                                .read(inboxActionsProvider)
+                                .disconnectCalendar();
+                            if (context.mounted) {
+                              showAppSnackBar(
+                                context,
+                                'Disconnected Google Calendar.',
+                              );
+                            }
+                          },
+                          child: const Text('Disconnect'),
+                        ),
+                      ] else
+                        OutlinedButton(
+                          onPressed: () async {
+                            final ok = await showConnectCalendarIcsDialog(
+                              context,
+                              ref,
+                            );
+                            if (ok == true && context.mounted) {
+                              showAppSnackBar(
+                                context,
+                                'Google Calendar synced.',
+                              );
+                            }
+                          },
+                          child: const Text('Connect'),
+                        ),
+                    ],
+                  ),
+                  calendarAsync.maybeWhen(
+                    data: (events) {
+                      if (events.isEmpty) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Divider(height: 16),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text(
+                                  'Upcoming Google Calendar',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                                Text(
+                                  '${events.length} event(s)',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.teal,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            ...events.take(5).map((ev) {
+                              final dt = ev.startsAt.toLocal();
+                              final hh = dt.hour.toString().padLeft(2, '0');
+                              final mm = dt.minute.toString().padLeft(2, '0');
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 3),
+                                child: Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.event,
+                                      size: 16,
+                                      color: Colors.teal,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        ev.title,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 13),
+                                      ),
+                                    ),
+                                    Text(
+                                      ev.allDay
+                                          ? '${dt.month}/${dt.day} All day'
+                                          : '${dt.month}/${dt.day} $hh:$mm',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: Colors.grey,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                          ],
+                        ),
+                      );
+                    },
+                    orElse: () => const SizedBox.shrink(),
+                  ),
+                ],
+              ),
+            ),
           ),
           const SizedBox(height: 12),
           SegmentedButton<String>(

@@ -23,8 +23,8 @@ Last Updated: 2026-12-03
 | **Phase 10** | **Local CLI run persistence (`cli_runs` DB recovery)** | **COMPLETED** | **2026-12-03** |
 | **Phase 11** | **Codie assistant brain, memory, proactive briefings & reminders** | **COMPLETED** | **2026-12-03** |
 | **Phase 12** | **Documentation & Mermaid/SVG diagram generation + repo export** | **COMPLETED** | **2026-12-04** |
-| Phase 13 | Email inbox triage (`imapflow`/Gmail) & Google Calendar sync | **NEXT UP** | Pending |
-| Phase 14 | WhatsApp catch-up & busy digest (Android notification listener / bridge) | PENDING | Pending |
+| Phase 13 | Email inbox triage (Gmail OAuth) & Google Calendar `.ics` sync | **COMPLETED** | **2026-12-04** |
+| Phase 14 | WhatsApp catch-up & busy digest (Android notification listener / bridge) | **NEXT UP** | Pending |
 | Phase 15 | TierHive VPS deployment (`wss://`/PM2/Caddy) & signed release APK | POSTPONED / LATER | Pending |
 
 ---
@@ -306,8 +306,22 @@ flutter run
 
 ---
 
-## 17. Upcoming: Codie Personal Assistant Expansion (Phases 13–15)
+## 17. Email (Gmail OAuth 2.0) & Google Calendar (.ics) Connectors (Phase 13) — COMPLETED
 
-- **Phase 13 — Email & Calendar Connectors**: Summarize unread inbox mail (`imapflow` + App Password or Gmail OAuth) and sync Google Calendar schedules; draft replies with mandatory human tap-to-confirm gating.
+- [x] **Database & Shared Schemas (`@walkie-codie/db`, `@walkie-codie/shared-types`, `apps/backend`)**:
+  - Added `inbox_items` and `calendar_events` tables (`packages/db/src/schema.ts`, pushed to Supabase Postgres) and Phase 13 Zod DTOs (`InboxItemSchema`, `CalendarEventSchema`, `ConnectorStatusSchema`, `InboxDigestSchema`, `DraftEmailInputSchema`, `ApproveInboxReplyInputSchema`, plus `draftedInboxItem` on `AssistantChatResponseSchema`).
+- [x] **Gmail OAuth 2.0, Prompt-Injection Isolation & Calendar `.ics` Sync (`apps/backend/src/services/inbox.service.ts`, `calendar.service.ts`, `inbox.routes.ts`)**:
+  - Implemented Gmail OAuth connect/callback/token-refresh (`GET /inbox/google/connect`, `/inbox/google/callback`, `DELETE /inbox/google/disconnect`) storing AES-256-GCM encrypted credentials per user.
+  - Implemented `POST /inbox/sync`, `GET /inbox/digest`, `POST /inbox/draft`, `POST /inbox/:id/draft`, and mandatory human-gated `POST /inbox/:id/approve-reply` (`confirmed: true`) with MIME header sanitization and untrusted email prompt-injection boundaries.
+  - Implemented `CalendarService` (`parseIcsFeed`) supporting Google Calendar private `.ics` feeds via `/calendar/ics/connect`, `/calendar/sync`, and `/calendar/events`, plus `get_inbox_digest`, `sync_inbox`, `draft_email`, and `get_calendar` tools in `CodieAssistantService`.
+- [x] **Flutter Inbox Tab, Calendar Section & Chat Draft Approval (`apps/mobile`)**:
+  - Added `Inbox` tab (`CodieHomeShell`, `/inbox`, `inbox_screen.dart`) with Gmail OAuth connect, `.ics` Calendar URL dialog, priority badges, draft composer, and explicit **"Confirm & Send Email"** confirmation dialog.
+  - Added **Upcoming Google Calendar** card & sync button inside `RemindersTab` (`Plans`) and `_InlineInboxDraftCard` right inside `CodieChatTab`.
+- [x] **Verification**: `health.test.ts` and `phase1.test.ts`–`phase13.test.ts` (15/15) passed; `dart analyze` (0 issues) and `flutter test` (19/19) passed.
+
+---
+
+## 18. Upcoming: Codie Personal Assistant Expansion (Phases 14–15)
+
 - **Phase 14 — WhatsApp Catch-up & Busy Digest**: Capture incoming WhatsApp notifications safely on Android via `NotificationListenerService` (`POST /inbox/ingest/notification`, zero WhatsApp ToS/ban risk) or optional isolated `Baileys` VPS bridge with prompt-injection isolation and manual send approval.
 - **Phase 15 — TierHive VPS Deployment & Release APK *(Postponed to Later)***: Host `apps/backend` on TierHive Maximum (4 GB RAM, 50 GB NVMe, PM2, Caddy HTTPS/`wss://`), configure remote OAuth callbacks, and build the signed release Android APK.

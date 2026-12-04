@@ -44,6 +44,7 @@ class AssistantMessageModel {
   String? get linkedMemoryId => metadata['memoryId'] as String?;
   String? get linkedArtifactId => metadata['artifactId'] as String?;
   String? get linkedFileId => metadata['fileId'] as String?;
+  String? get linkedInboxItemId => metadata['inboxItemId'] as String?;
 
   List<ExecutedToolStepModel> get executedSteps {
     final raw = metadata['executedSteps'];
@@ -237,6 +238,176 @@ class PersonalFileModel {
   }
 }
 
+class InboxItemModel {
+  final String id;
+  final String userId;
+  final String channel; // 'email' | 'whatsapp'
+  final String externalId;
+  final String sender;
+  final String? senderEmail;
+  final String? subjectOrChat;
+  final String? snippet;
+  final String summary;
+  final String priority; // 'urgent' | 'normal' | 'low'
+  final String? draftSubject;
+  final String? draftReply;
+  final String status; // 'unread' | 'read' | 'drafted' | 'sent' | 'archived'
+  final DateTime receivedAt;
+  final DateTime? sentAt;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+
+  const InboxItemModel({
+    required this.id,
+    required this.userId,
+    required this.channel,
+    required this.externalId,
+    required this.sender,
+    this.senderEmail,
+    this.subjectOrChat,
+    this.snippet,
+    required this.summary,
+    required this.priority,
+    this.draftSubject,
+    this.draftReply,
+    required this.status,
+    required this.receivedAt,
+    this.sentAt,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  bool get isUrgent => priority == 'urgent';
+  bool get isSent => status == 'sent';
+  bool get hasDraft => draftReply != null && draftReply!.trim().isNotEmpty;
+
+  factory InboxItemModel.fromJson(Map<String, dynamic> json) {
+    return InboxItemModel(
+      id: json['id'] as String,
+      userId: json['userId'] as String,
+      channel: (json['channel'] as String?) ?? 'email',
+      externalId: json['externalId'] as String,
+      sender: json['sender'] as String,
+      senderEmail: json['senderEmail'] as String?,
+      subjectOrChat: json['subjectOrChat'] as String?,
+      snippet: json['snippet'] as String?,
+      summary: json['summary'] as String,
+      priority: (json['priority'] as String?) ?? 'normal',
+      draftSubject: json['draftSubject'] as String?,
+      draftReply: json['draftReply'] as String?,
+      status: (json['status'] as String?) ?? 'unread',
+      receivedAt: DateTime.parse(json['receivedAt'] as String),
+      sentAt: json['sentAt'] != null
+          ? DateTime.parse(json['sentAt'] as String)
+          : null,
+      createdAt: DateTime.parse(json['createdAt'] as String),
+      updatedAt: DateTime.parse(json['updatedAt'] as String),
+    );
+  }
+}
+
+class CalendarEventModel {
+  final String id;
+  final String userId;
+  final String externalId;
+  final String title;
+  final String? description;
+  final String? location;
+  final DateTime startsAt;
+  final DateTime? endsAt;
+  final bool allDay;
+
+  const CalendarEventModel({
+    required this.id,
+    required this.userId,
+    required this.externalId,
+    required this.title,
+    this.description,
+    this.location,
+    required this.startsAt,
+    this.endsAt,
+    this.allDay = false,
+  });
+
+  factory CalendarEventModel.fromJson(Map<String, dynamic> json) {
+    return CalendarEventModel(
+      id: json['id'] as String,
+      userId: json['userId'] as String,
+      externalId: json['externalId'] as String,
+      title: json['title'] as String,
+      description: json['description'] as String?,
+      location: json['location'] as String?,
+      startsAt: DateTime.parse(json['startsAt'] as String),
+      endsAt: json['endsAt'] != null
+          ? DateTime.parse(json['endsAt'] as String)
+          : null,
+      allDay: (json['allDay'] as bool?) ?? false,
+    );
+  }
+}
+
+class ConnectorStatusModel {
+  final bool gmailOauthConfigured;
+  final bool gmailConnected;
+  final String? gmailEmail;
+  final bool calendarIcsConnected;
+
+  const ConnectorStatusModel({
+    required this.gmailOauthConfigured,
+    required this.gmailConnected,
+    this.gmailEmail,
+    required this.calendarIcsConnected,
+  });
+
+  factory ConnectorStatusModel.fromJson(Map<String, dynamic> json) {
+    return ConnectorStatusModel(
+      gmailOauthConfigured: (json['gmailOauthConfigured'] as bool?) ?? false,
+      gmailConnected: (json['gmailConnected'] as bool?) ?? false,
+      gmailEmail: json['gmailEmail'] as String?,
+      calendarIcsConnected: (json['calendarIcsConnected'] as bool?) ?? false,
+    );
+  }
+}
+
+class InboxDigestModel {
+  final ConnectorStatusModel connectors;
+  final int unreadCount;
+  final int urgentCount;
+  final int draftedCount;
+  final List<InboxItemModel> items;
+  final List<CalendarEventModel> upcomingEvents;
+
+  const InboxDigestModel({
+    required this.connectors,
+    required this.unreadCount,
+    required this.urgentCount,
+    required this.draftedCount,
+    required this.items,
+    required this.upcomingEvents,
+  });
+
+  factory InboxDigestModel.fromJson(Map<String, dynamic> json) {
+    final itemsRaw = json['items'] as List<dynamic>? ?? const [];
+    final eventsRaw = json['upcomingEvents'] as List<dynamic>? ?? const [];
+    return InboxDigestModel(
+      connectors: ConnectorStatusModel.fromJson(
+        (json['connectors'] as Map<String, dynamic>?) ?? const {},
+      ),
+      unreadCount: (json['unreadCount'] as num?)?.toInt() ?? 0,
+      urgentCount: (json['urgentCount'] as num?)?.toInt() ?? 0,
+      draftedCount: (json['draftedCount'] as num?)?.toInt() ?? 0,
+      items: itemsRaw
+          .whereType<Map<String, dynamic>>()
+          .map(InboxItemModel.fromJson)
+          .toList(),
+      upcomingEvents: eventsRaw
+          .whereType<Map<String, dynamic>>()
+          .map(CalendarEventModel.fromJson)
+          .toList(),
+    );
+  }
+}
+
 class AssistantChatResponseModel {
   final AssistantMessageModel userMessage;
   final AssistantMessageModel assistantMessage;
@@ -245,6 +416,7 @@ class AssistantChatResponseModel {
   final MemoryModel? createdMemory;
   final ArtifactModel? createdArtifact;
   final PersonalFileModel? updatedFile;
+  final InboxItemModel? draftedInboxItem;
   final List<ExecutedToolStepModel> executedSteps;
 
   const AssistantChatResponseModel({
@@ -255,6 +427,7 @@ class AssistantChatResponseModel {
     this.createdMemory,
     this.createdArtifact,
     this.updatedFile,
+    this.draftedInboxItem,
     this.executedSteps = const [],
   });
 
@@ -281,6 +454,9 @@ class AssistantChatResponseModel {
           : null,
       updatedFile: json['updatedFile'] != null
           ? PersonalFileModel.fromJson(json['updatedFile'] as Map<String, dynamic>)
+          : null,
+      draftedInboxItem: json['draftedInboxItem'] != null
+          ? InboxItemModel.fromJson(json['draftedInboxItem'] as Map<String, dynamic>)
           : null,
       executedSteps: stepsRaw is List
           ? stepsRaw

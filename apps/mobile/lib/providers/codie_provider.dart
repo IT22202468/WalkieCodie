@@ -146,6 +146,9 @@ class CodieChatSendingNotifier extends Notifier<bool> {
         ref.invalidate(personalFilesProvider);
         ref.invalidate(personalFileDetailProvider(result.updatedFile!.id));
       }
+      if (result.draftedInboxItem != null) {
+        ref.invalidate(inboxDigestProvider);
+      }
       return result;
     } finally {
       state = false;
@@ -335,3 +338,133 @@ class PersonalFileActions {
 
 final personalFileActionsProvider =
     Provider<PersonalFileActions>((ref) => PersonalFileActions(ref));
+
+final connectorStatusProvider =
+    FutureProvider.autoDispose<ConnectorStatusModel>((ref) async {
+  final client = ref.watch(apiClientProvider);
+  return client.getConnectorStatus();
+});
+
+final inboxDigestProvider =
+    FutureProvider.autoDispose<InboxDigestModel>((ref) async {
+  final client = ref.watch(apiClientProvider);
+  return client.getInboxDigest();
+});
+
+final calendarEventsProvider =
+    FutureProvider.autoDispose<List<CalendarEventModel>>((ref) async {
+  final client = ref.watch(apiClientProvider);
+  return client.getCalendarEvents();
+});
+
+class InboxActions {
+  final Ref _ref;
+  InboxActions(this._ref);
+
+  Future<String> getGoogleConnectUrl() async {
+    final client = _ref.read(apiClientProvider);
+    return client.getGoogleInboxConnectUrl();
+  }
+
+  Future<void> disconnectGoogle() async {
+    final client = _ref.read(apiClientProvider);
+    await client.disconnectGoogleInbox();
+    _ref.invalidate(connectorStatusProvider);
+    _ref.invalidate(inboxDigestProvider);
+  }
+
+  Future<Map<String, dynamic>> connectCalendarIcs(String icsUrl) async {
+    final client = _ref.read(apiClientProvider);
+    final res = await client.connectCalendarIcs(icsUrl);
+    _ref.invalidate(connectorStatusProvider);
+    _ref.invalidate(inboxDigestProvider);
+    _ref.invalidate(calendarEventsProvider);
+    return res;
+  }
+
+  Future<void> disconnectCalendar() async {
+    final client = _ref.read(apiClientProvider);
+    await client.disconnectCalendarIcs();
+    _ref.invalidate(connectorStatusProvider);
+    _ref.invalidate(inboxDigestProvider);
+    _ref.invalidate(calendarEventsProvider);
+  }
+
+  Future<Map<String, dynamic>> syncAll() async {
+    final client = _ref.read(apiClientProvider);
+    final pref = _ref.read(chatAiPreferenceProvider);
+    final res = await client.syncInbox(
+      provider: pref.provider,
+      model: pref.model,
+    );
+    _ref.invalidate(connectorStatusProvider);
+    _ref.invalidate(inboxDigestProvider);
+    _ref.invalidate(calendarEventsProvider);
+    return res;
+  }
+
+  Future<InboxItemModel> draftEmail({
+    required String recipientEmail,
+    String? recipientName,
+    required String subject,
+    String? instruction,
+    String? bodyText,
+  }) async {
+    final client = _ref.read(apiClientProvider);
+    final pref = _ref.read(chatAiPreferenceProvider);
+    final item = await client.draftEmail(
+      recipientEmail: recipientEmail,
+      recipientName: recipientName,
+      subject: subject,
+      instruction: instruction,
+      bodyText: bodyText,
+      provider: pref.provider,
+      model: pref.model,
+    );
+    _ref.invalidate(inboxDigestProvider);
+    return item;
+  }
+
+  Future<InboxItemModel> updateDraft(
+    String id, {
+    String? draftSubject,
+    String? draftReply,
+    String? instruction,
+  }) async {
+    final client = _ref.read(apiClientProvider);
+    final pref = _ref.read(chatAiPreferenceProvider);
+    final updated = await client.updateInboxDraft(
+      id,
+      draftSubject: draftSubject,
+      draftReply: draftReply,
+      instruction: instruction,
+      provider: pref.provider,
+      model: pref.model,
+    );
+    _ref.invalidate(inboxDigestProvider);
+    return updated;
+  }
+
+  Future<InboxItemModel> approveAndSend(
+    String id, {
+    String? draftSubject,
+    String? draftReply,
+  }) async {
+    final client = _ref.read(apiClientProvider);
+    final sent = await client.approveAndSendInboxReply(
+      id,
+      draftSubject: draftSubject,
+      draftReply: draftReply,
+    );
+    _ref.invalidate(inboxDigestProvider);
+    return sent;
+  }
+
+  Future<void> markRead(String id) async {
+    final client = _ref.read(apiClientProvider);
+    await client.markInboxItemRead(id);
+    _ref.invalidate(inboxDigestProvider);
+  }
+}
+
+final inboxActionsProvider = Provider<InboxActions>((ref) => InboxActions(ref));

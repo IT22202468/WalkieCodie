@@ -20,6 +20,7 @@ import {
 } from './routes/credentials.routes.js';
 import { registerDevicesRoutes } from './routes/devices.routes.js';
 import { registerFilesRoutes } from './routes/files.routes.js';
+import { registerInboxRoutes } from './routes/inbox.routes.js';
 import { registerMemoriesRoutes } from './routes/memories.routes.js';
 import { registerRemindersRoutes } from './routes/reminders.routes.js';
 import { registerReposRoutes } from './routes/repos.routes.js';
@@ -29,11 +30,13 @@ import {
   CodieArtifactService,
   type MermaidSvgRenderer,
 } from './services/codie-artifact.service.js';
+import { CalendarService, type IcsFetcher } from './services/calendar.service.js';
 import {
   CodieAssistantService,
   ProviderBackedAssistantResponder,
   type AssistantLlmResponder,
 } from './services/codie-assistant.service.js';
+import { InboxService, type GmailClient } from './services/inbox.service.js';
 import { PersonalFileService } from './services/personal-file.service.js';
 import {
   InMemoryAssistantStore,
@@ -66,6 +69,8 @@ export interface BuildAppOptions {
   assistantLlmResponder?: AssistantLlmResponder;
   mermaidRenderer?: MermaidSvgRenderer;
   githubService?: GitHubService;
+  gmailClient?: GmailClient;
+  fetchCalendarIcs?: IcsFetcher;
   getProvider?: (id: ProviderId) => AgentTaskProvider;
   validateCredential?: CredentialValidator;
   pushSender?: PushSender;
@@ -81,6 +86,9 @@ export interface BuildAppOptions {
     githubClientId?: string;
     githubClientSecret?: string;
     githubCallbackUrl?: string;
+    googleClientId?: string;
+    googleClientSecret?: string;
+    googleCallbackUrl?: string;
     firebaseServiceAccountKey?: string;
   };
 }
@@ -126,6 +134,11 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     options.config?.githubClientSecret ?? env.GITHUB_OAUTH_CLIENT_SECRET;
   const githubCallbackUrl =
     options.config?.githubCallbackUrl ?? env.GITHUB_OAUTH_CALLBACK_URL;
+  const googleClientId = options.config?.googleClientId ?? env.GOOGLE_OAUTH_CLIENT_ID;
+  const googleClientSecret =
+    options.config?.googleClientSecret ?? env.GOOGLE_OAUTH_CLIENT_SECRET;
+  const googleCallbackUrl =
+    options.config?.googleCallbackUrl ?? env.GOOGLE_OAUTH_CALLBACK_URL;
   const firebaseServiceAccountKey =
     options.config?.firebaseServiceAccountKey ?? env.FIREBASE_SERVICE_ACCOUNT_KEY;
 
@@ -180,6 +193,19 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     assistantStore,
     llmResponder,
   });
+  const calendarService = new CalendarService({
+    assistantStore,
+    credentialEncryptionKey,
+    fetchIcs: options.fetchCalendarIcs,
+  });
+  const inboxService = new InboxService({
+    assistantStore,
+    llmResponder,
+    credentialEncryptionKey,
+    gmailClient: options.gmailClient,
+    googleClientId,
+    googleClientSecret,
+  });
   const assistantService = new CodieAssistantService({
     store,
     assistantStore,
@@ -189,6 +215,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     llmResponder,
     artifactGenerator: artifactService,
     fileService,
+    inboxService,
+    calendarService,
   });
   const reminderScheduler = new ReminderScheduler({
     assistantStore,
@@ -285,6 +313,20 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     assistantStore,
     fileService,
     authenticate,
+  });
+
+  await registerInboxRoutes(app, {
+    assistantStore,
+    inboxService,
+    calendarService,
+    authenticate,
+    rateLimiter: taskRateLimiter,
+    config: {
+      googleClientId,
+      googleClientSecret,
+      googleCallbackUrl,
+      jwtSecret,
+    },
   });
 
   const shouldEnablePoller = options.enablePoller ?? env.NODE_ENV !== 'test';

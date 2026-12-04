@@ -27,6 +27,12 @@ const envSchema = z.object({
     .string()
     .url()
     .default('http://localhost:3000/auth/github/callback'),
+  GOOGLE_OAUTH_CLIENT_ID: z.string().optional(),
+  GOOGLE_OAUTH_CLIENT_SECRET: z.string().optional(),
+  GOOGLE_OAUTH_CALLBACK_URL: z
+    .string()
+    .url()
+    .default('http://localhost:3000/inbox/google/callback'),
   REDIS_URL: z.string().optional(),
   FIREBASE_SERVICE_ACCOUNT_KEY: z.string().optional(),
   TASK_CREATE_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),

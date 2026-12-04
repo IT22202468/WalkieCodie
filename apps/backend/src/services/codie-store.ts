@@ -6,9 +6,14 @@ import type {
   AssistantIntent,
   AssistantMessage,
   AssistantRole,
+  CalendarEvent,
   CliRunRecord,
   CreateMemoryInput,
   CreateReminderInput,
+  InboxChannel,
+  InboxItem,
+  InboxPriority,
+  InboxStatus,
   Memory,
   MemoryCategory,
   PersonalFile,
@@ -19,6 +24,35 @@ import type {
   ReminderStatus,
   UpdateReminderInput,
 } from '@walkie-codie/shared-types';
+
+export type ConnectorProvider = 'gmail_oauth' | 'google_calendar_ics';
+
+export interface UpsertInboxItemInput {
+  userId: string;
+  channel: InboxChannel;
+  externalId: string;
+  sender: string;
+  senderEmail?: string | null;
+  subjectOrChat?: string | null;
+  snippet?: string | null;
+  summary: string;
+  priority: InboxPriority;
+  draftSubject?: string | null;
+  draftReply?: string | null;
+  status?: InboxStatus;
+  receivedAt?: Date;
+}
+
+export interface UpsertCalendarEventInput {
+  userId: string;
+  externalId: string;
+  title: string;
+  description?: string | null;
+  location?: string | null;
+  startsAt: Date;
+  endsAt?: Date | null;
+  allDay?: boolean;
+}
 
 export interface CreateAssistantMessageInput {
   userId: string;
@@ -92,6 +126,35 @@ export interface AssistantDataStore {
     }
   ): Promise<PersonalFile | null>;
   deletePersonalFileForUser(id: string, userId: string): Promise<boolean>;
+  upsertConnectorSecret(
+    userId: string,
+    provider: ConnectorProvider,
+    encryptedSecret: string
+  ): Promise<void>;
+  getEncryptedConnectorSecret(
+    userId: string,
+    provider: ConnectorProvider
+  ): Promise<string | null>;
+  deleteConnectorSecret(userId: string, provider: ConnectorProvider): Promise<boolean>;
+  upsertInboxItem(input: UpsertInboxItemInput): Promise<InboxItem>;
+  listInboxItemsForUser(userId: string, limit?: number): Promise<InboxItem[]>;
+  findInboxItemForUser(id: string, userId: string): Promise<InboxItem | null>;
+  updateInboxItem(
+    id: string,
+    userId: string,
+    update: {
+      draftSubject?: string | null;
+      draftReply?: string | null;
+      status?: InboxStatus;
+      sentAt?: Date | null;
+    }
+  ): Promise<InboxItem | null>;
+  upsertCalendarEvents(
+    userId: string,
+    events: UpsertCalendarEventInput[]
+  ): Promise<CalendarEvent[]>;
+  listCalendarEventsForUser(userId: string, fromDate?: Date): Promise<CalendarEvent[]>;
+  deleteCalendarEventsForUser(userId: string): Promise<number>;
 }
 
 export function computeSnoozedDueAt(snoozeMinutes: number, from = new Date()): Date {
@@ -201,6 +264,9 @@ export class InMemoryAssistantStore implements AssistantDataStore {
   private readonly memories = new Map<string, Memory>();
   private readonly artifacts = new Map<string, Artifact>();
   private readonly files = new Map<string, PersonalFile>();
+  private readonly connectorSecrets = new Map<string, string>();
+  private readonly inboxItems = new Map<string, InboxItem>();
+  private readonly calendarEvents = new Map<string, CalendarEvent>();
 
   async createAssistantMessage(
     input: CreateAssistantMessageInput
@@ -485,6 +551,176 @@ export class InMemoryAssistantStore implements AssistantDataStore {
     const found = await this.findPersonalFileForUser(id, userId);
     if (!found) return false;
     return this.files.delete(id);
+  }
+
+  async upsertConnectorSecret(
+    userId: string,
+    provider: ConnectorProvider,
+    encryptedSecret: string
+  ): Promise<void> {
+    this.connectorSecrets.set(`${userId}:${provider}`, encryptedSecret);
+  }
+
+  async getEncryptedConnectorSecret(
+    userId: string,
+    provider: ConnectorProvider
+  ): Promise<string | null> {
+    return this.connectorSecrets.get(`${userId}:${provider}`) ?? null;
+  }
+
+  async deleteConnectorSecret(userId: string, provider: ConnectorProvider): Promise<boolean> {
+    return this.connectorSecrets.delete(`${userId}:${provider}`);
+  }
+
+  async upsertInboxItem(input: UpsertInboxItemInput): Promise<InboxItem> {
+    const now = new Date().toISOString();
+    const existing = Array.from(this.inboxItems.values()).find(
+      (item) =>
+        item.userId === input.userId &&
+        item.channel === input.channel &&
+        item.externalId === input.externalId
+    );
+    if (existing) {
+      const updated: InboxItem = {
+        ...existing,
+        sender: input.sender,
+        senderEmail: input.senderEmail ?? existing.senderEmail ?? null,
+        subjectOrChat: input.subjectOrChat ?? existing.subjectOrChat ?? null,
+        snippet: input.snippet ?? existing.snippet ?? null,
+        summary: input.summary,
+        priority: input.priority,
+        ...(input.draftSubject !== undefined ? { draftSubject: input.draftSubject } : {}),
+        ...(input.draftReply !== undefined ? { draftReply: input.draftReply } : {}),
+        ...(input.status !== undefined && existing.status !== 'sent'
+          ? { status: input.status }
+          : {}),
+        updatedAt: now,
+      };
+      this.inboxItems.set(existing.id, updated);
+      return updated;
+    }
+
+    const created: InboxItem = {
+      id: randomUUID(),
+      userId: input.userId,
+      channel: input.channel,
+      externalId: input.externalId,
+      sender: input.sender,
+      senderEmail: input.senderEmail ?? null,
+      subjectOrChat: input.subjectOrChat ?? null,
+      snippet: input.snippet ?? null,
+      summary: input.summary,
+      priority: input.priority,
+      draftSubject: input.draftSubject ?? null,
+      draftReply: input.draftReply ?? null,
+      status: input.status ?? (input.draftReply ? 'drafted' : 'unread'),
+      receivedAt: (input.receivedAt ?? new Date()).toISOString(),
+      sentAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.inboxItems.set(created.id, created);
+    return created;
+  }
+
+  async listInboxItemsForUser(userId: string, limit = 50): Promise<InboxItem[]> {
+    return Array.from(this.inboxItems.values())
+      .filter((item) => item.userId === userId)
+      .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
+      .slice(0, limit);
+  }
+
+  async findInboxItemForUser(id: string, userId: string): Promise<InboxItem | null> {
+    const found = this.inboxItems.get(id);
+    return found && found.userId === userId ? found : null;
+  }
+
+  async updateInboxItem(
+    id: string,
+    userId: string,
+    update: {
+      draftSubject?: string | null;
+      draftReply?: string | null;
+      status?: InboxStatus;
+      sentAt?: Date | null;
+    }
+  ): Promise<InboxItem | null> {
+    const existing = await this.findInboxItemForUser(id, userId);
+    if (!existing) return null;
+    const updated: InboxItem = {
+      ...existing,
+      ...(update.draftSubject !== undefined ? { draftSubject: update.draftSubject } : {}),
+      ...(update.draftReply !== undefined ? { draftReply: update.draftReply } : {}),
+      ...(update.status !== undefined ? { status: update.status } : {}),
+      ...(update.sentAt !== undefined
+        ? { sentAt: update.sentAt ? update.sentAt.toISOString() : null }
+        : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    this.inboxItems.set(id, updated);
+    return updated;
+  }
+
+  async upsertCalendarEvents(
+    userId: string,
+    events: UpsertCalendarEventInput[]
+  ): Promise<CalendarEvent[]> {
+    const now = new Date().toISOString();
+    const results: CalendarEvent[] = [];
+    for (const ev of events) {
+      const existing = Array.from(this.calendarEvents.values()).find(
+        (c) => c.userId === userId && c.externalId === ev.externalId
+      );
+      if (existing) {
+        const updated: CalendarEvent = {
+          ...existing,
+          title: ev.title,
+          description: ev.description ?? null,
+          location: ev.location ?? null,
+          startsAt: ev.startsAt.toISOString(),
+          endsAt: ev.endsAt ? ev.endsAt.toISOString() : null,
+          allDay: ev.allDay ?? false,
+          updatedAt: now,
+        };
+        this.calendarEvents.set(existing.id, updated);
+        results.push(updated);
+      } else {
+        const created: CalendarEvent = {
+          id: randomUUID(),
+          userId,
+          externalId: ev.externalId,
+          title: ev.title,
+          description: ev.description ?? null,
+          location: ev.location ?? null,
+          startsAt: ev.startsAt.toISOString(),
+          endsAt: ev.endsAt ? ev.endsAt.toISOString() : null,
+          allDay: ev.allDay ?? false,
+          createdAt: now,
+          updatedAt: now,
+        };
+        this.calendarEvents.set(created.id, created);
+        results.push(created);
+      }
+    }
+    return results.sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  }
+
+  async listCalendarEventsForUser(userId: string, fromDate?: Date): Promise<CalendarEvent[]> {
+    const minIso = fromDate ? fromDate.toISOString() : '';
+    return Array.from(this.calendarEvents.values())
+      .filter((ev) => ev.userId === userId && (!minIso || ev.startsAt >= minIso))
+      .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  }
+
+  async deleteCalendarEventsForUser(userId: string): Promise<number> {
+    let removed = 0;
+    for (const [id, ev] of this.calendarEvents.entries()) {
+      if (ev.userId === userId) {
+        this.calendarEvents.delete(id);
+        removed += 1;
+      }
+    }
+    return removed;
   }
 }
 

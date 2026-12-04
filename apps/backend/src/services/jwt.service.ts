@@ -83,3 +83,49 @@ export async function verifyOAuthState(
     nonce: payload.nonce,
   };
 }
+
+export interface GoogleOAuthStatePayload {
+  userId: string;
+  redirectUri: string;
+  nonce: string;
+}
+
+export async function signGoogleOAuthState(
+  payload: GoogleOAuthStatePayload,
+  secret: string
+): Promise<string> {
+  return new SignJWT({
+    userId: payload.userId,
+    redirectUri: payload.redirectUri,
+    nonce: payload.nonce,
+    purpose: 'google_oauth_state',
+  })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setIssuedAt()
+    .setExpirationTime('10m')
+    .sign(getSecretKey(secret));
+}
+
+export async function verifyGoogleOAuthState(
+  stateToken: string,
+  secret: string
+): Promise<GoogleOAuthStatePayload> {
+  const { payload } = await jwtVerify(stateToken, getSecretKey(secret), {
+    algorithms: ['HS256'],
+  });
+
+  if (
+    payload.purpose !== 'google_oauth_state' ||
+    typeof payload.userId !== 'string' ||
+    typeof payload.redirectUri !== 'string' ||
+    typeof payload.nonce !== 'string'
+  ) {
+    throw new Error('Invalid Google OAuth state');
+  }
+
+  return {
+    userId: payload.userId,
+    redirectUri: payload.redirectUri,
+    nonce: payload.nonce,
+  };
+}
