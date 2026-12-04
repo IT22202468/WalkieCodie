@@ -49,6 +49,7 @@ export const AssistantChatInputSchema = z.object({
   repoId: z.string().uuid().optional(),
   provider: ProviderIdSchema.optional(),
   model: ModelIdSchema.optional(),
+  attachedFileId: z.string().uuid().optional(),
 });
 export type AssistantChatInput = z.infer<typeof AssistantChatInputSchema>;
 
@@ -172,6 +173,45 @@ export const CommitArtifactInputSchema = z.object({
 });
 export type CommitArtifactInput = z.infer<typeof CommitArtifactInputSchema>;
 
+export const PersonalFileCategorySchema = z.enum(['cv', 'document', 'note']);
+export type PersonalFileCategory = z.infer<typeof PersonalFileCategorySchema>;
+
+export const PersonalFileSchema = z.object({
+  id: z.string().uuid(),
+  userId: z.string().uuid(),
+  name: z.string(),
+  category: PersonalFileCategorySchema,
+  mimeType: z.string(),
+  textContent: z.string(),
+  version: z.number().int().positive(),
+  updatedBy: z.enum(['user', 'codie']),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+export type PersonalFile = z.infer<typeof PersonalFileSchema>;
+
+export const UploadPersonalFileInputSchema = z.object({
+  name: z.string().trim().min(1, 'File name is required').max(180),
+  category: PersonalFileCategorySchema.optional(),
+  mimeType: z.string().trim().max(120).optional(),
+  textContent: z.string().optional(),
+  contentBase64: z.string().optional(),
+});
+export type UploadPersonalFileInput = z.infer<typeof UploadPersonalFileInputSchema>;
+
+export const UpdatePersonalFileInputSchema = z.object({
+  name: z.string().trim().min(1).max(180).optional(),
+  category: PersonalFileCategorySchema.optional(),
+  textContent: z.string().min(1).optional(),
+});
+export type UpdatePersonalFileInput = z.infer<typeof UpdatePersonalFileInputSchema>;
+
+export const ExecutedToolStepSchema = z.object({
+  tool: z.string(),
+  summary: z.string(),
+});
+export type ExecutedToolStep = z.infer<typeof ExecutedToolStepSchema>;
+
 export const AssistantChatResponseSchema = z.object({
   userMessage: AssistantMessageSchema,
   assistantMessage: AssistantMessageSchema,
@@ -179,5 +219,7 @@ export const AssistantChatResponseSchema = z.object({
   createdReminder: ReminderSchema.optional(),
   createdMemory: MemorySchema.optional(),
   createdArtifact: ArtifactSchema.optional(),
+  updatedFile: PersonalFileSchema.optional(),
+  executedSteps: z.array(ExecutedToolStepSchema).optional(),
 });
 export type AssistantChatResponse = z.infer<typeof AssistantChatResponseSchema>;

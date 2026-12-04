@@ -24,6 +24,7 @@ import 'package:mobile/screens/auth/connect_copilot_screen.dart';
 import 'package:mobile/screens/auth/connect_gemini_screen.dart';
 import 'package:mobile/screens/codie/artifact_detail_screen.dart';
 import 'package:mobile/screens/codie/artifacts_screen.dart';
+import 'package:mobile/screens/codie/personal_files_screen.dart';
 import 'package:mobile/screens/dashboard/repos_screen.dart';
 import 'package:mobile/screens/dashboard/usage_screen.dart';
 import 'package:mobile/screens/task/task_detail_screen.dart';
@@ -925,5 +926,103 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('OAuth 2.0 Flow'), findsOneWidget);
     expect(find.text('Tap to zoom'), findsOneWidget);
+  });
+
+  testWidgets('CodieChatTab displays multi-step tool pills and inline updated CV card, and PersonalFilesScreen renders uploaded CV', (
+    WidgetTester tester,
+  ) async {
+    final mockUser = UserModel(
+      id: 'user-1',
+      githubUserId: '123456',
+      githubUsername: 'octocat',
+      avatarUrl: null,
+      createdAt: DateTime.parse('2026-12-01T00:00:00Z'),
+    );
+    final cvFile = PersonalFileModel(
+      id: 'file-cv-1',
+      userId: 'user-1',
+      name: 'Nipun_CV.md',
+      category: 'cv',
+      mimeType: 'text/markdown',
+      textContent: '# Nipun Jayasinghe\n\n- Built Codie AI Assistant',
+      version: 2,
+      updatedBy: 'codie',
+      createdAt: DateTime.parse('2026-12-04T00:00:00Z'),
+      updatedAt: DateTime.parse('2026-12-04T00:10:00Z'),
+    );
+    final mockMessages = [
+      AssistantMessageModel(
+        id: 'msg-cv-1',
+        userId: 'user-1',
+        role: 'assistant',
+        intent: 'chat',
+        content: 'Updated Nipun_CV.md to v2.',
+        metadata: const {
+          'fileId': 'file-cv-1',
+          'fileName': 'Nipun_CV.md',
+          'fileVersion': 2,
+          'provider': 'gemini_antigravity',
+          'model': 'gemini-4-hydrogen-medium',
+          'executedSteps': [
+            {'tool': 'read_file', 'summary': 'Read Nipun_CV.md (v1)'},
+            {'tool': 'update_file', 'summary': 'Updated Nipun_CV.md (v2)'},
+          ],
+        },
+        createdAt: DateTime.parse('2026-12-04T00:10:00Z'),
+      ),
+    ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authStateProvider.overrideWith(
+            () => _TestAuthNotifier(
+              AuthState(status: AuthStatus.authenticated, user: mockUser),
+            ),
+          ),
+          assistantMessagesProvider.overrideWith((ref) async => mockMessages),
+          personalFileDetailProvider('file-cv-1').overrideWith((ref) async => cvFile),
+          personalFilesProvider.overrideWith((ref) async => [cvFile]),
+          remindersProvider.overrideWith((ref) async => const []),
+          memoriesProvider.overrideWith((ref) async => const []),
+          connectedReposProvider.overrideWith((ref) async => const []),
+          tasksProvider.overrideWith((ref) async => const []),
+          credentialsProvider.overrideWith((ref) async => const []),
+          backendHealthProvider.overrideWith((ref) async => {'status': 'ok'}),
+        ],
+        child: const WalkieCodieApp(),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+    expect(find.text('1. Read Nipun_CV.md (v1)'), findsOneWidget);
+    expect(find.text('2. Updated Nipun_CV.md (v2)'), findsOneWidget);
+    expect(find.text('Nipun_CV.md • v2'), findsOneWidget);
+    expect(find.byTooltip('Attach or manage documents'), findsOneWidget);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authStateProvider.overrideWith(
+            () => _TestAuthNotifier(
+              AuthState(status: AuthStatus.authenticated, user: mockUser),
+            ),
+          ),
+          assistantMessagesProvider.overrideWith((ref) async => mockMessages),
+          personalFileDetailProvider('file-cv-1').overrideWith((ref) async => cvFile),
+          personalFilesProvider.overrideWith((ref) async => [cvFile]),
+          remindersProvider.overrideWith((ref) async => const []),
+          memoriesProvider.overrideWith((ref) async => const []),
+          connectedReposProvider.overrideWith((ref) async => const []),
+          tasksProvider.overrideWith((ref) async => const []),
+          credentialsProvider.overrideWith((ref) async => const []),
+          backendHealthProvider.overrideWith((ref) async => {'status': 'ok'}),
+        ],
+        child: const MaterialApp(home: PersonalFilesScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('My Documents'), findsOneWidget);
+    expect(find.text('Nipun_CV.md'), findsOneWidget);
   });
 }

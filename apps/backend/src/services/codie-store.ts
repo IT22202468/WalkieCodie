@@ -11,6 +11,8 @@ import type {
   CreateReminderInput,
   Memory,
   MemoryCategory,
+  PersonalFile,
+  PersonalFileCategory,
   ProviderId,
   Reminder,
   ReminderSource,
@@ -36,6 +38,15 @@ export interface CreateArtifactRecordInput {
   provider?: string | null;
   model?: string | null;
   linkedRepoId?: string | null;
+}
+
+export interface CreatePersonalFileRecordInput {
+  userId: string;
+  name: string;
+  category: PersonalFileCategory;
+  mimeType: string;
+  textContent: string;
+  updatedBy?: 'user' | 'codie';
 }
 
 export interface AssistantDataStore {
@@ -64,6 +75,23 @@ export interface AssistantDataStore {
     update: { linkedRepoId: string; exportedPath: string; exportedCommitUrl?: string | null }
   ): Promise<Artifact | null>;
   deleteArtifactForUser(id: string, userId: string): Promise<boolean>;
+  createPersonalFile(input: CreatePersonalFileRecordInput): Promise<PersonalFile>;
+  listPersonalFilesForUser(
+    userId: string,
+    category?: PersonalFileCategory
+  ): Promise<PersonalFile[]>;
+  findPersonalFileForUser(id: string, userId: string): Promise<PersonalFile | null>;
+  updatePersonalFile(
+    id: string,
+    userId: string,
+    update: {
+      name?: string;
+      category?: PersonalFileCategory;
+      textContent?: string;
+      updatedBy?: 'user' | 'codie';
+    }
+  ): Promise<PersonalFile | null>;
+  deletePersonalFileForUser(id: string, userId: string): Promise<boolean>;
 }
 
 export function computeSnoozedDueAt(snoozeMinutes: number, from = new Date()): Date {
@@ -172,6 +200,7 @@ export class InMemoryAssistantStore implements AssistantDataStore {
   private readonly reminders = new Map<string, Reminder>();
   private readonly memories = new Map<string, Memory>();
   private readonly artifacts = new Map<string, Artifact>();
+  private readonly files = new Map<string, PersonalFile>();
 
   async createAssistantMessage(
     input: CreateAssistantMessageInput
@@ -387,6 +416,75 @@ export class InMemoryAssistantStore implements AssistantDataStore {
     const found = await this.findArtifactForUser(id, userId);
     if (!found) return false;
     return this.artifacts.delete(id);
+  }
+
+  async createPersonalFile(
+    input: CreatePersonalFileRecordInput
+  ): Promise<PersonalFile> {
+    const now = new Date().toISOString();
+    const file: PersonalFile = {
+      id: randomUUID(),
+      userId: input.userId,
+      name: input.name,
+      category: input.category,
+      mimeType: input.mimeType,
+      textContent: input.textContent,
+      version: 1,
+      updatedBy: input.updatedBy ?? 'user',
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.files.set(file.id, file);
+    return file;
+  }
+
+  async listPersonalFilesForUser(
+    userId: string,
+    category?: PersonalFileCategory
+  ): Promise<PersonalFile[]> {
+    return Array.from(this.files.values())
+      .filter((f) => f.userId === userId && (!category || f.category === category))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  async findPersonalFileForUser(
+    id: string,
+    userId: string
+  ): Promise<PersonalFile | null> {
+    const found = this.files.get(id);
+    return found && found.userId === userId ? found : null;
+  }
+
+  async updatePersonalFile(
+    id: string,
+    userId: string,
+    update: {
+      name?: string;
+      category?: PersonalFileCategory;
+      textContent?: string;
+      updatedBy?: 'user' | 'codie';
+    }
+  ): Promise<PersonalFile | null> {
+    const existing = await this.findPersonalFileForUser(id, userId);
+    if (!existing) return null;
+
+    const updated: PersonalFile = {
+      ...existing,
+      ...(update.name !== undefined ? { name: update.name } : {}),
+      ...(update.category !== undefined ? { category: update.category } : {}),
+      ...(update.textContent !== undefined ? { textContent: update.textContent } : {}),
+      updatedBy: update.updatedBy ?? 'user',
+      version: existing.version + 1,
+      updatedAt: new Date().toISOString(),
+    };
+    this.files.set(id, updated);
+    return updated;
+  }
+
+  async deletePersonalFileForUser(id: string, userId: string): Promise<boolean> {
+    const found = await this.findPersonalFileForUser(id, userId);
+    if (!found) return false;
+    return this.files.delete(id);
   }
 }
 

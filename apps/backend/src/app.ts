@@ -19,6 +19,7 @@ import {
   type CredentialValidator,
 } from './routes/credentials.routes.js';
 import { registerDevicesRoutes } from './routes/devices.routes.js';
+import { registerFilesRoutes } from './routes/files.routes.js';
 import { registerMemoriesRoutes } from './routes/memories.routes.js';
 import { registerRemindersRoutes } from './routes/reminders.routes.js';
 import { registerReposRoutes } from './routes/repos.routes.js';
@@ -33,6 +34,7 @@ import {
   ProviderBackedAssistantResponder,
   type AssistantLlmResponder,
 } from './services/codie-assistant.service.js';
+import { PersonalFileService } from './services/personal-file.service.js';
 import {
   InMemoryAssistantStore,
   isAssistantDataStore,
@@ -86,6 +88,7 @@ export interface BuildAppOptions {
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
   const app = fastify({
     logger: env.NODE_ENV !== 'test',
+    bodyLimit: 12 * 1024 * 1024, // 12 MB to support base64-encoded document uploads
   });
 
   await app.register(cors, {
@@ -173,6 +176,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     llmResponder,
     mermaidRenderer: options.mermaidRenderer,
   });
+  const fileService = new PersonalFileService({
+    assistantStore,
+    llmResponder,
+  });
   const assistantService = new CodieAssistantService({
     store,
     assistantStore,
@@ -181,6 +188,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     rateLimiter: taskRateLimiter,
     llmResponder,
     artifactGenerator: artifactService,
+    fileService,
   });
   const reminderScheduler = new ReminderScheduler({
     assistantStore,
@@ -270,6 +278,12 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     assistantStore,
     artifactService,
     rateLimiter: taskRateLimiter,
+    authenticate,
+  });
+
+  await registerFilesRoutes(app, {
+    assistantStore,
+    fileService,
     authenticate,
   });
 

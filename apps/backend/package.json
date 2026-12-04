@@ -9,7 +9,7 @@
     "build": "tsc",
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
-    "test": "NODE_ENV=test tsx src/test/health.test.ts && NODE_ENV=test tsx src/test/phase1.test.ts && NODE_ENV=test tsx src/test/phase2.test.ts && NODE_ENV=test tsx src/test/phase3.test.ts && NODE_ENV=test tsx src/test/phase4.test.ts && NODE_ENV=test tsx src/test/phase5.test.ts && NODE_ENV=test tsx src/test/phase6.test.ts && NODE_ENV=test tsx src/test/phase7.test.ts && NODE_ENV=test tsx src/test/phase8.test.ts && NODE_ENV=test tsx src/test/phase9.test.ts && NODE_ENV=test tsx src/test/phase10.test.ts && NODE_ENV=test tsx src/test/phase11.test.ts && NODE_ENV=test tsx src/test/phase12.test.ts",
+    "test": "NODE_ENV=test tsx src/test/health.test.ts && NODE_ENV=test tsx src/test/phase1.test.ts && NODE_ENV=test tsx src/test/phase2.test.ts && NODE_ENV=test tsx src/test/phase3.test.ts && NODE_ENV=test tsx src/test/phase4.test.ts && NODE_ENV=test tsx src/test/phase5.test.ts && NODE_ENV=test tsx src/test/phase6.test.ts && NODE_ENV=test tsx src/test/phase7.test.ts && NODE_ENV=test tsx src/test/phase8.test.ts && NODE_ENV=test tsx src/test/phase9.test.ts && NODE_ENV=test tsx src/test/phase10.test.ts && NODE_ENV=test tsx src/test/phase11.test.ts && NODE_ENV=test tsx src/test/phase12.test.ts && NODE_ENV=test tsx src/test/phase13_prep.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -20,13 +20,16 @@
     "@walkie-codie/db": "workspace:*",
     "@walkie-codie/providers": "workspace:*",
     "@walkie-codie/shared-types": "workspace:*",
+    "adm-zip": "^0.6.1",
     "dotenv": "^16.4.7",
     "fastify": "^5.2.1",
     "firebase-admin": "^14.5.1",
     "jose": "^6.2.19",
+    "unpdf": "^2.2.3",
     "zod": "^3.24.2"
   },
   "devDependencies": {
+    "@types/adm-zip": "^0.6.0",
     "@types/node": "^22.13.9",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2"

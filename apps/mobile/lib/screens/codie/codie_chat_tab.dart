@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
@@ -10,6 +11,7 @@ import '../../providers/credentials_provider.dart';
 import '../../providers/repos_provider.dart';
 import '../../widgets/markdown_doc_view.dart';
 import '../../widgets/state_views.dart';
+import 'personal_files_screen.dart';
 
 class CodieChatTab extends ConsumerStatefulWidget {
   final VoidCallback? onOpenPlans;
@@ -85,12 +87,20 @@ class _CodieChatTabState extends ConsumerState<CodieChatTab> {
     );
   }
 
+  Future<void> _openFilesSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (_) => const _ChatFileAttachSheet(),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final messagesAsync = ref.watch(assistantMessagesProvider);
     final isSending = ref.watch(codieChatSendingProvider);
     final selectedRepo = ref.watch(selectedRepoProvider);
     final chatPref = ref.watch(chatAiPreferenceProvider);
+    final attachedFile = ref.watch(attachedChatFileProvider);
     final colorScheme = Theme.of(context).colorScheme;
     final modelBadge = chatPref.provider == null
         ? 'AI: Auto'
@@ -213,44 +223,71 @@ class _CodieChatTabState extends ConsumerState<CodieChatTab> {
               color: colorScheme.surface,
               border: Border(top: BorderSide(color: colorScheme.outlineVariant)),
             ),
-            child: Row(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: _inputController,
-                    textInputAction: TextInputAction.send,
-                    onSubmitted: isSending ? null : (_) => _send(),
-                    minLines: 1,
-                    maxLines: 3,
-                    decoration: InputDecoration(
-                      hintText: 'Ask Codie anything or schedule a plan...',
-                      filled: true,
-                      fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
+                if (attachedFile != null) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: InputChip(
+                      avatar: const Icon(Icons.description_outlined, size: 16),
+                      label: Text(
+                        'Attached: ${attachedFile.name}',
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(20),
-                        borderSide: BorderSide.none,
-                      ),
+                      deleteIcon: const Icon(Icons.close, size: 16),
+                      onDeleted: isSending
+                          ? null
+                          : () => ref.read(attachedChatFileProvider.notifier).clear(),
                     ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                IconButton.filled(
-                  onPressed: isSending ? null : () => _send(),
-                  icon: isSending
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
+                ],
+                Row(
+                  children: [
+                    IconButton(
+                      onPressed: isSending ? null : _openFilesSheet,
+                      icon: const Icon(Icons.attach_file),
+                      tooltip: 'Attach or manage documents',
+                    ),
+                    Expanded(
+                      child: TextField(
+                        controller: _inputController,
+                        textInputAction: TextInputAction.send,
+                        onSubmitted: isSending ? null : (_) => _send(),
+                        minLines: 1,
+                        maxLines: 3,
+                        decoration: InputDecoration(
+                          hintText: 'Ask Codie anything or schedule a plan...',
+                          filled: true,
+                          fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
                           ),
-                        )
-                      : const Icon(Icons.send),
-                  tooltip: 'Send to Codie',
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(20),
+                            borderSide: BorderSide.none,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton.filled(
+                      onPressed: isSending ? null : () => _send(),
+                      icon: isSending
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.send),
+                      tooltip: 'Send to Codie',
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -335,6 +372,36 @@ class _MessageBubble extends ConsumerWidget {
             ),
             const SizedBox(height: 4),
             Text(message.content),
+            if (!isUser && message.executedSteps.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: message.executedSteps
+                    .asMap()
+                    .entries
+                    .map(
+                      (entry) => Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colorScheme.primary.withValues(alpha: 0.09),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '${entry.key + 1}. ${entry.value.summary}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: colorScheme.primary,
+                          ),
+                        ),
+                      ),
+                    )
+                    .toList(),
+              ),
+            ],
             if (!isUser && message.linkedTaskId != null) ...[
               const SizedBox(height: 8),
               FilledButton.tonalIcon(
@@ -363,6 +430,13 @@ class _MessageBubble extends ConsumerWidget {
               const SizedBox(height: 8),
               _InlineArtifactPreview(
                 artifactId: message.linkedArtifactId!,
+                ref: ref,
+              ),
+            ],
+            if (!isUser && message.linkedFileId != null) ...[
+              const SizedBox(height: 8),
+              _InlinePersonalFilePreview(
+                fileId: message.linkedFileId!,
                 ref: ref,
               ),
             ],
@@ -613,6 +687,197 @@ class _InlineArtifactPreview extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InlinePersonalFilePreview extends StatelessWidget {
+  final String fileId;
+  final WidgetRef ref;
+
+  const _InlinePersonalFilePreview({
+    required this.fileId,
+    required this.ref,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fileAsync = ref.watch(personalFileDetailProvider(fileId));
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: () => context.push('/files/$fileId'),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: colorScheme.surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: colorScheme.outlineVariant),
+        ),
+        child: fileAsync.when(
+          data: (file) {
+            final snippet = file.textContent.length > 340
+                ? '${file.textContent.substring(0, 337)}...'
+                : file.textContent;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.description_outlined, size: 16, color: Colors.blueAccent),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '${file.name} • v${file.version}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.copy_outlined, size: 16),
+                      tooltip: 'Copy text',
+                      onPressed: () async {
+                        await Clipboard.setData(
+                          ClipboardData(text: file.textContent),
+                        );
+                        if (context.mounted) {
+                          showAppSnackBar(context, 'Copied "${file.name}".');
+                        }
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                MarkdownDocView(markdown: snippet),
+                const SizedBox(height: 4),
+                const Text(
+                  'Tap to view / edit full file',
+                  style: TextStyle(fontSize: 11, color: Colors.blueAccent),
+                ),
+              ],
+            );
+          },
+          loading: () => const Row(
+            children: [
+              SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              SizedBox(width: 8),
+              Text('Loading file...', style: TextStyle(fontSize: 12)),
+            ],
+          ),
+          error: (_, _) => const Text(
+            'Tap to open updated file',
+            style: TextStyle(fontSize: 12, color: Colors.blueAccent),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ChatFileAttachSheet extends ConsumerWidget {
+  const _ChatFileAttachSheet();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final filesAsync = ref.watch(personalFilesProvider);
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Attach Document',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Upload a .pdf, .docx, .md, or .txt file, or paste text so Codie can check, summarize, or update it.',
+              style: TextStyle(fontSize: 13, color: Colors.grey),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  onPressed: () async {
+                    final nav = Navigator.of(context);
+                    final uploaded = await pickAndUploadPersonalFile(context, ref);
+                    if (uploaded != null) {
+                      ref.read(attachedChatFileProvider.notifier).attach(uploaded);
+                      if (nav.mounted) nav.pop();
+                    }
+                  },
+                  icon: const Icon(Icons.upload_file, size: 18),
+                  label: const Text('Upload Document'),
+                ),
+                FilledButton.tonalIcon(
+                  onPressed: () async {
+                    Navigator.of(context).pop();
+                    final created = await showPastePersonalFileDialog(context);
+                    if (created != null) {
+                      ref.read(attachedChatFileProvider.notifier).attach(created);
+                    }
+                  },
+                  icon: const Icon(Icons.note_add_outlined, size: 18),
+                  label: const Text('Paste Text'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    context.push('/files');
+                  },
+                  icon: const Icon(Icons.folder_outlined, size: 18),
+                  label: const Text('Manage All'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            filesAsync.when(
+              data: (files) {
+                if (files.isEmpty) {
+                  return const Text(
+                    'No documents saved yet.',
+                    style: TextStyle(color: Colors.grey, fontSize: 12),
+                  );
+                }
+                return Column(
+                  children: files.take(3).map((file) {
+                    return ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.description_outlined, size: 18),
+                      title: Text('${file.name} (v${file.version})'),
+                      subtitle: const Text('Tap to attach to this prompt'),
+                      trailing: const Icon(Icons.add_circle_outline, size: 18),
+                      onTap: () {
+                        ref.read(attachedChatFileProvider.notifier).attach(file);
+                        Navigator.of(context).pop();
+                      },
+                    );
+                  }).toList(),
+                );
+              },
+              loading: () => const LinearProgressIndicator(),
+              error: (_, _) => const SizedBox.shrink(),
+            ),
+          ],
         ),
       ),
     );

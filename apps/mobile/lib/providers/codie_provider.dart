@@ -47,6 +47,21 @@ final artifactDetailProvider =
   return client.getArtifact(id);
 });
 
+final personalFilesProvider = FutureProvider<List<PersonalFileModel>>((ref) async {
+  final authState = ref.watch(authStateProvider);
+  if (!authState.isAuthenticated) {
+    return const [];
+  }
+  final client = ref.watch(apiClientProvider);
+  return client.getPersonalFiles();
+});
+
+final personalFileDetailProvider =
+    FutureProvider.family<PersonalFileModel, String>((ref, id) async {
+  final client = ref.watch(apiClientProvider);
+  return client.getPersonalFile(id);
+});
+
 class ChatAiPreference {
   final String? provider; // null = Auto
   final String? model; // null/empty = Auto / saved default
@@ -74,6 +89,19 @@ final chatAiPreferenceProvider =
   ChatAiPreferenceNotifier.new,
 );
 
+class AttachedChatFileNotifier extends Notifier<PersonalFileModel?> {
+  @override
+  PersonalFileModel? build() => null;
+
+  void attach(PersonalFileModel file) => state = file;
+  void clear() => state = null;
+}
+
+final attachedChatFileProvider =
+    NotifierProvider<AttachedChatFileNotifier, PersonalFileModel?>(
+  AttachedChatFileNotifier.new,
+);
+
 class CodieChatSendingNotifier extends Notifier<bool> {
   @override
   bool build() => false;
@@ -83,17 +111,24 @@ class CodieChatSendingNotifier extends Notifier<bool> {
     String? repoId,
     String? provider,
     String? model,
+    String? attachedFileId,
   }) async {
     state = true;
     try {
       final client = ref.read(apiClientProvider);
       final pref = ref.read(chatAiPreferenceProvider);
+      final attached = ref.read(attachedChatFileProvider);
+      final resolvedAttachedId = attachedFileId ?? attached?.id;
       final result = await client.sendAssistantChat(
         message: message,
         repoId: repoId,
         provider: provider ?? pref.provider,
         model: model ?? pref.model,
+        attachedFileId: resolvedAttachedId,
       );
+      if (attached != null && attachedFileId == null) {
+        ref.read(attachedChatFileProvider.notifier).clear();
+      }
       ref.invalidate(assistantMessagesProvider);
       if (result.createdTask != null) {
         ref.invalidate(tasksProvider);
@@ -106,6 +141,10 @@ class CodieChatSendingNotifier extends Notifier<bool> {
       }
       if (result.createdArtifact != null) {
         ref.invalidate(artifactsProvider);
+      }
+      if (result.updatedFile != null) {
+        ref.invalidate(personalFilesProvider);
+        ref.invalidate(personalFileDetailProvider(result.updatedFile!.id));
       }
       return result;
     } finally {
@@ -245,3 +284,54 @@ class ArtifactActions {
 }
 
 final artifactActionsProvider = Provider<ArtifactActions>((ref) => ArtifactActions(ref));
+
+class PersonalFileActions {
+  final Ref _ref;
+  PersonalFileActions(this._ref);
+
+  Future<PersonalFileModel> upload({
+    required String name,
+    String? category,
+    String? mimeType,
+    String? textContent,
+    String? contentBase64,
+  }) async {
+    final client = _ref.read(apiClientProvider);
+    final saved = await client.uploadPersonalFile(
+      name: name,
+      category: category,
+      mimeType: mimeType,
+      textContent: textContent,
+      contentBase64: contentBase64,
+    );
+    _ref.invalidate(personalFilesProvider);
+    return saved;
+  }
+
+  Future<PersonalFileModel> update(
+    String id, {
+    String? name,
+    String? category,
+    String? textContent,
+  }) async {
+    final client = _ref.read(apiClientProvider);
+    final updated = await client.updatePersonalFile(
+      id,
+      name: name,
+      category: category,
+      textContent: textContent,
+    );
+    _ref.invalidate(personalFilesProvider);
+    _ref.invalidate(personalFileDetailProvider(id));
+    return updated;
+  }
+
+  Future<void> delete(String id) async {
+    final client = _ref.read(apiClientProvider);
+    await client.deletePersonalFile(id);
+    _ref.invalidate(personalFilesProvider);
+  }
+}
+
+final personalFileActionsProvider =
+    Provider<PersonalFileActions>((ref) => PersonalFileActions(ref));

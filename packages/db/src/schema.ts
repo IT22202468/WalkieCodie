@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, timestamp, bigint, jsonb } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, text, timestamp, bigint, jsonb, integer } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 
 // Users table
@@ -86,6 +86,7 @@ export const usersRelations = relations(users, ({ many }) => ({
   reminders: many(reminders),
   memories: many(memories),
   artifacts: many(artifacts),
+  personalFiles: many(personalFiles),
 }));
 
 export const userCredentialsRelations = relations(userCredentials, ({ one }) => ({
@@ -210,6 +211,22 @@ export const artifacts = pgTable('artifacts', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
+// User-uploaded personal documents & CVs that Codie can read and update
+export const personalFiles = pgTable('personal_files', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  category: text('category').notNull().default('document'), // 'cv' | 'document' | 'note'
+  mimeType: text('mime_type').notNull().default('text/plain'),
+  textContent: text('text_content').notNull(),
+  version: integer('version').default(1).notNull(),
+  updatedBy: text('updated_by').notNull().default('user'), // 'user' | 'codie'
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
 export const cliRunsRelations = relations(cliRuns, ({ one }) => ({
   user: one(users, {
     fields: [cliRuns.userId],
@@ -249,6 +266,13 @@ export const artifactsRelations = relations(artifacts, ({ one }) => ({
   }),
 }));
 
+export const personalFilesRelations = relations(personalFiles, ({ one }) => ({
+  user: one(users, {
+    fields: [personalFiles.userId],
+    references: [users.id],
+  }),
+}));
+
 export type UserRow = typeof users.$inferSelect;
 export type NewUserRow = typeof users.$inferInsert;
 export type UserCredentialRow = typeof userCredentials.$inferSelect;
@@ -271,3 +295,5 @@ export type MemoryRow = typeof memories.$inferSelect;
 export type NewMemoryRow = typeof memories.$inferInsert;
 export type ArtifactRow = typeof artifacts.$inferSelect;
 export type NewArtifactRow = typeof artifacts.$inferInsert;
+export type PersonalFileRow = typeof personalFiles.$inferSelect;
+export type NewPersonalFileRow = typeof personalFiles.$inferInsert;

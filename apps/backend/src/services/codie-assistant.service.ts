@@ -11,9 +11,12 @@ import type {
   Artifact,
   AssistantChatInput,
   AssistantChatResponse,
+  ExecutedToolStep,
   GenerateArtifactInput,
   Memory,
   MemoryCategory,
+  PersonalFile,
+  PersonalFileCategory,
   ProviderId,
   Reminder,
   Repo,
@@ -31,6 +34,7 @@ export interface AssistantLlmContext {
   message: string;
   preferredProvider?: ProviderId;
   preferredModel?: string;
+  attachedFile?: PersonalFile;
   memories: Memory[];
   reminders: Reminder[];
   recentTasks: Task[];
@@ -59,6 +63,29 @@ export interface ArtifactGenerator {
   generate(userId: string, input: GenerateArtifactInput): Promise<Artifact>;
 }
 
+export interface PersonalFileToolHandler {
+  findBestMatchingFile(
+    userId: string,
+    params: { fileId?: string; query?: string; category?: PersonalFileCategory }
+  ): Promise<PersonalFile | null>;
+  applyAiEdit(
+    userId: string,
+    params: {
+      fileId?: string;
+      query?: string;
+      category?: PersonalFileCategory;
+      instruction: string;
+      preferredProvider?: ProviderId;
+      preferredModel?: string;
+    }
+  ): Promise<{
+    file: PersonalFile;
+    previousVersion: number;
+    provider: string;
+    model?: string;
+  }>;
+}
+
 export interface CodieAssistantServiceOptions {
   store: DataStore;
   assistantStore: AssistantDataStore;
@@ -67,6 +94,7 @@ export interface CodieAssistantServiceOptions {
   rateLimiter?: SlidingWindowRateLimiter;
   llmResponder?: AssistantLlmResponder;
   artifactGenerator?: ArtifactGenerator;
+  fileService?: PersonalFileToolHandler;
 }
 
 const REMINDER_PATTERNS = [
@@ -257,6 +285,71 @@ function looksLikeCodingCommand(message: string, explicitRepoId?: string): boole
   return CODING_VERBS.some((verb) => lower.includes(verb));
 }
 
+function isDocumentOrFileRequest(message: string): boolean {
+  return (
+    /\b(my\s+file|my\s+doc|my\s+document|uploaded\s+file|uploaded\s+doc|personal\s+file|file\s+vault)\b/i.test(
+      message
+    ) ||
+    /\b(update|edit|modify|improve|rewrite|read|show|check|summarize|review|proofread)\b.*\b(document|file|letter|report|contract|resume|cv)\b/i.test(
+      message
+    )
+  );
+}
+
+function isCompoundRequest(message: string): boolean {
+  const lower = message.toLowerCase();
+  const hasConnector = /\b(and then|and also|,\s*then|\bthen\b)\b/.test(lower) ||
+    /\band\b/.test(lower);
+  if (!hasConnector) return false;
+
+  let matchedDomains = 0;
+  if (/\b(cv|resume|file|document)\b/.test(lower)) matchedDomains += 1;
+  if (/\b(diagram|flowchart|doc|documentation|readme)\b/.test(lower)) matchedDomains += 1;
+  if (/\b(remind|reminder|schedule|alarm)\b/.test(lower)) matchedDomains += 1;
+  if (/\b(remember|memory|note)\b/.test(lower)) matchedDomains += 1;
+  if (/\b(fix|implement|refactor|pr|branch|repo)\b/.test(lower)) matchedDomains += 1;
+
+  return matchedDomains >= 2;
+}
+
+interface ParsedToolAction {
+  thought?: string;
+  tool: string;
+  args: Record<string, unknown>;
+}
+
+function extractJsonAction(raw: string): ParsedToolAction | null {
+  const trimmed = raw.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*\n?([\s\S]*?)```/i);
+  const candidate = fenced?.[1]?.trim() || trimmed;
+
+  const firstBrace = candidate.indexOf('{');
+  const lastBrace = candidate.lastIndexOf('}');
+  if (firstBrace === -1 || lastBrace <= firstBrace) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(candidate.slice(firstBrace, lastBrace + 1)) as Record<
+      string,
+      unknown
+    >;
+    if (typeof parsed.tool !== 'string' || !parsed.tool.trim()) {
+      return null;
+    }
+    return {
+      thought: typeof parsed.thought === 'string' ? parsed.thought : undefined,
+      tool: parsed.tool.trim(),
+      args:
+        parsed.args && typeof parsed.args === 'object'
+          ? (parsed.args as Record<string, unknown>)
+          : {},
+    };
+  } catch {
+    return null;
+  }
+}
+
 function formatBriefingReply(context: AssistantLlmContext): string {
   const activeReminders = context.reminders.filter((r) => r.status !== 'completed');
   const activeTasks = context.recentTasks.filter(
@@ -333,6 +426,15 @@ export class ProviderBackedAssistantResponder implements AssistantLlmResponder {
       `User memories: ${JSON.stringify(context.memories.slice(0, 10).map((m) => `[${m.category}] ${m.content}`))}`,
       `Pending reminders: ${JSON.stringify(context.reminders.filter((r) => r.status !== 'completed').slice(0, 8).map((r) => ({ title: r.title, dueAt: r.dueAt, status: r.status })))}`,
       `Recent coding tasks: ${JSON.stringify(context.recentTasks.slice(0, 5).map((t) => ({ repo: t.repoFullName, status: t.status, prompt: t.prompt.slice(0, 80) })))}`,
+      ...(context.attachedFile
+        ? [
+            '',
+            `Attached Document (${context.attachedFile.name}, v${context.attachedFile.version}):`,
+            '--- DOCUMENT START ---',
+            context.attachedFile.textContent.slice(0, 12000),
+            '--- DOCUMENT END ---',
+          ]
+        : []),
       '',
       `User message: ${context.message}`,
     ].join('\n');
@@ -351,7 +453,7 @@ export class ProviderBackedAssistantResponder implements AssistantLlmResponder {
         const { stdout } = await execFileAsync(
           bin,
           ['-p', prompt, '--output-format', 'text', '--model', model],
-          { timeout: 25_000 }
+          { timeout: 60_000 }
         );
         if (stdout.trim()) {
           return {
@@ -432,7 +534,7 @@ export class ProviderBackedAssistantResponder implements AssistantLlmResponder {
       const { stdout } = await execFileAsync(
         bin,
         ['-p', prompt, '--output-format', 'text', '--mode', 'ask', '--model', model],
-        { timeout: 30_000 }
+        { timeout: 60_000 }
       );
       if (stdout.trim()) {
         return {
@@ -572,6 +674,7 @@ export class CodieAssistantService {
   private readonly rateLimiter?: SlidingWindowRateLimiter;
   private readonly llmResponder: AssistantLlmResponder;
   private readonly artifactGenerator?: ArtifactGenerator;
+  private readonly fileService?: PersonalFileToolHandler;
 
   constructor(options: CodieAssistantServiceOptions) {
     this.store = options.store;
@@ -586,6 +689,7 @@ export class CodieAssistantService {
         options.credentialEncryptionKey
       );
     this.artifactGenerator = options.artifactGenerator;
+    this.fileService = options.fileService;
   }
 
   private async resolveCodingProviderForUser(
@@ -611,11 +715,642 @@ export class CodieAssistantService {
     return null;
   }
 
+  private async launchCodingTask(params: {
+    userId: string;
+    repo: Repo;
+    prompt: string;
+    providerId?: ProviderId;
+    model?: string;
+  }): Promise<Task> {
+    const resolvedCred = await this.resolveCodingProviderForUser(
+      params.userId,
+      params.providerId
+    );
+    if (!resolvedCred) {
+      throw new Error(
+        'No coding provider credential connected yet. Connect Copilot, Claude, or Gemini first.'
+      );
+    }
+
+    if (this.rateLimiter) {
+      const limit = this.rateLimiter.consume(params.userId);
+      if (!limit.allowed) {
+        throw Object.assign(
+          new Error(
+            `Task creation rate limit exceeded. Please retry in ${limit.retryAfterSeconds}s.`
+          ),
+          { statusCode: 429, retryAfterSeconds: limit.retryAfterSeconds }
+        );
+      }
+    }
+
+    const encryptedGithubToken =
+      resolvedCred.providerId === 'github_copilot'
+        ? null
+        : await this.store.getEncryptedGithubToken(params.userId);
+    const repoAccessToken = encryptedGithubToken
+      ? decryptSecret(encryptedGithubToken, this.credentialEncryptionKey)
+      : undefined;
+
+    const provider = this.getProvider(resolvedCred.providerId);
+    const created = await provider.createTask({
+      userId: params.userId,
+      repoFullName: params.repo.fullName,
+      baseBranch: params.repo.defaultBranch,
+      prompt: params.prompt,
+      userCredentials: {
+        provider: resolvedCred.providerId,
+        token: resolvedCred.token,
+      },
+      ...(repoAccessToken ? { repoAccessToken } : {}),
+      ...(params.model ? { model: params.model } : {}),
+    });
+
+    return this.store.createTaskWithEvent({
+      repoId: params.repo.id,
+      userId: params.userId,
+      provider: resolvedCred.providerId,
+      providerTaskId: created.providerTaskId,
+      status: 'queued',
+      prompt: params.prompt,
+      baseBranch: params.repo.defaultBranch,
+      ...(params.model ? { model: params.model } : {}),
+      repoFullName: params.repo.fullName,
+    });
+  }
+
+  private async callRawPrompt(params: {
+    userId: string;
+    prompt: string;
+    preferredProvider?: ProviderId;
+    preferredModel?: string;
+  }): Promise<AssistantLlmReply | null> {
+    if (this.llmResponder.generateFromPrompt) {
+      return this.llmResponder.generateFromPrompt(params);
+    }
+    const raw = await this.llmResponder.generateReply({
+      userId: params.userId,
+      message: params.prompt,
+      preferredProvider: params.preferredProvider,
+      preferredModel: params.preferredModel,
+      memories: [],
+      reminders: [],
+      recentTasks: [],
+      connectedRepos: [],
+    });
+    if (!raw) return null;
+    if (typeof raw === 'string') {
+      return {
+        content: raw,
+        provider: params.preferredProvider ?? 'local',
+        model: params.preferredModel,
+      };
+    }
+    return raw;
+  }
+
+  private async handleMultiStepToolLoop(
+    userId: string,
+    input: AssistantChatInput
+  ): Promise<AssistantChatResponse> {
+    const message = input.message.trim();
+    const [files, repos, memories, reminders] = await Promise.all([
+      this.assistantStore.listPersonalFilesForUser(userId),
+      this.store.listConnectedRepos(userId),
+      this.assistantStore.listMemoriesForUser(userId),
+      this.assistantStore.listRemindersForUser(userId),
+    ]);
+
+    const executedSteps: ExecutedToolStep[] = [];
+    const observations: Array<{ step: number; tool: string; result: unknown }> = [];
+    let createdTask: Task | undefined;
+    let createdReminder: Reminder | undefined;
+    let createdMemory: Memory | undefined;
+    let createdArtifact: Artifact | undefined;
+    let updatedFile: PersonalFile | undefined;
+    let usedProvider: ProviderId | 'local' = input.provider ?? 'local';
+    let usedModel: string | undefined = input.model;
+    let finalMessageText = '';
+
+    const MAX_STEPS = 4;
+    for (let step = 1; step <= MAX_STEPS; step += 1) {
+      const plannerPrompt = [
+        'You are Codie, a multi-step personal assistant orchestrator.',
+        'Respond ONLY with a single valid JSON object: {"thought":"...","tool":"...","args":{...}}.',
+        'Available tools:',
+        '- list_files: {"category"?: "cv"|"document"|"note"}',
+        '- read_file: {"fileId"?: string, "query"?: string}',
+        '- update_file: {"fileId"?: string, "query"?: string, "instruction": string}',
+        '- generate_artifact: {"prompt": string, "kind": "markdown_doc"|"mermaid_diagram", "title"?: string}',
+        '- create_reminder: {"title": string, "dueAtIso"?: string, "offsetMinutes"?: number, "recurrenceRule"?: "daily"|"weekly"}',
+        '- save_memory: {"content": string, "category"?: "preference"|"plan"|"contact"|"project"}',
+        '- create_coding_task: {"prompt": string, "repoId"?: string}',
+        '- get_briefing: {}',
+        '- final_answer: {"message": string}',
+        '',
+        `User Files (${files.length}): ${JSON.stringify(files.slice(0, 12).map((f) => ({ id: f.id, name: f.name, category: f.category, version: f.version })))}`,
+        `Connected Repos: ${JSON.stringify(repos.slice(0, 8).map((r) => ({ id: r.id, fullName: r.fullName })))}`,
+        `Previous observations: ${JSON.stringify(observations)}`,
+        `User Request: ${message}`,
+      ].join('\n');
+
+      const reply = await this.callRawPrompt({
+        userId,
+        prompt: plannerPrompt,
+        preferredProvider: input.provider,
+        preferredModel: input.model,
+      });
+
+      const isErrorNotice =
+        reply?.provider === 'local' &&
+        (reply.content.startsWith('Could not answer using ') ||
+          reply.content.includes('is not connected yet'));
+
+      if (reply && !isErrorNotice) {
+        usedProvider = reply.provider;
+        if (reply.model) usedModel = reply.model;
+      }
+
+      const parsedAction =
+        reply && !isErrorNotice ? extractJsonAction(reply.content) : null;
+
+      if (!parsedAction) {
+        // Deterministic safety net if prompt mentions documents/files on step 1 without structured JSON tool output
+        if (step === 1 && (isDocumentOrFileRequest(message) || Boolean(input.attachedFileId)) && this.fileService) {
+          const wantsEdit = /\b(update|edit|modify|improve|rewrite|add|tailor|save)\b/i.test(
+            message
+          );
+          if (wantsEdit) {
+            try {
+              const editOutcome = await this.fileService.applyAiEdit(userId, {
+                fileId: input.attachedFileId,
+                query: message,
+                instruction: message,
+                preferredProvider: input.provider,
+                preferredModel: input.model,
+              });
+              updatedFile = editOutcome.file;
+              usedProvider = (editOutcome.provider as ProviderId | 'local') ?? usedProvider;
+              usedModel = editOutcome.model ?? usedModel;
+              executedSteps.push({
+                tool: 'update_file',
+                summary: `Updated ${updatedFile.name} (v${updatedFile.version})`,
+              });
+              finalMessageText = `Updated **${updatedFile.name}** to v${updatedFile.version}. You can preview, copy, or download the updated file below.`;
+            } catch (err) {
+              finalMessageText =
+                err instanceof Error ? err.message : 'Unable to locate document.';
+            }
+          } else {
+            const matched = await this.fileService.findBestMatchingFile(userId, {
+              fileId: input.attachedFileId,
+              query: message,
+            });
+            if (matched) {
+              updatedFile = matched;
+              executedSteps.push({
+                tool: 'read_file',
+                summary: `Read ${matched.name} (v${matched.version})`,
+              });
+              finalMessageText = `Loaded **${matched.name}** (v${matched.version}). Ask me what edits you'd like to apply!`;
+            } else {
+              finalMessageText =
+                'No uploaded document found yet. Tap the attach icon in Codie Chat to upload or paste a document first.';
+            }
+          }
+          break;
+        }
+
+        if (reply && !isErrorNotice && reply.content.trim()) {
+          finalMessageText = reply.content.trim();
+        } else {
+          finalMessageText =
+            observations.length > 0
+              ? `Completed ${executedSteps.map((s) => s.summary).join(' → ')}.`
+              : buildFallbackChatReply({
+                  userId,
+                  message,
+                  memories,
+                  reminders,
+                  recentTasks: await this.store.listUserTasks(userId),
+                  connectedRepos: repos,
+                });
+        }
+        break;
+      }
+
+      if (parsedAction.tool === 'final_answer') {
+        finalMessageText =
+          typeof parsedAction.args.message === 'string' && parsedAction.args.message.trim()
+            ? parsedAction.args.message.trim()
+            : 'All requested steps are complete.';
+        break;
+      }
+
+      let toolOutput: unknown;
+      try {
+        switch (parsedAction.tool) {
+          case 'list_files': {
+            const category =
+              typeof parsedAction.args.category === 'string'
+                ? (parsedAction.args.category as PersonalFileCategory)
+                : undefined;
+            const list = await this.assistantStore.listPersonalFilesForUser(
+              userId,
+              category
+            );
+            executedSteps.push({
+              tool: 'list_files',
+              summary: `Listed ${list.length} file(s)`,
+            });
+            toolOutput = list.map((f) => ({
+              id: f.id,
+              name: f.name,
+              category: f.category,
+              version: f.version,
+            }));
+            break;
+          }
+          case 'read_file': {
+            const matched = this.fileService
+              ? await this.fileService.findBestMatchingFile(userId, {
+                  fileId:
+                    typeof parsedAction.args.fileId === 'string'
+                      ? parsedAction.args.fileId
+                      : undefined,
+                  query:
+                    typeof parsedAction.args.query === 'string'
+                      ? parsedAction.args.query
+                      : message,
+                })
+              : null;
+            if (!matched) {
+              toolOutput = { error: 'No matching file uploaded yet.' };
+            } else {
+              updatedFile = matched;
+              executedSteps.push({
+                tool: 'read_file',
+                summary: `Read ${matched.name} (v${matched.version})`,
+              });
+              toolOutput = {
+                id: matched.id,
+                name: matched.name,
+                category: matched.category,
+                version: matched.version,
+                textContent: matched.textContent.slice(0, 4000),
+              };
+            }
+            break;
+          }
+          case 'update_file': {
+            if (!this.fileService) {
+              toolOutput = { error: 'Personal file service unavailable.' };
+              break;
+            }
+            const instruction =
+              typeof parsedAction.args.instruction === 'string' &&
+              parsedAction.args.instruction.trim()
+                ? parsedAction.args.instruction.trim()
+                : message;
+            const editOutcome = await this.fileService.applyAiEdit(userId, {
+              fileId:
+                typeof parsedAction.args.fileId === 'string'
+                  ? parsedAction.args.fileId
+                  : undefined,
+              query:
+                typeof parsedAction.args.query === 'string'
+                  ? parsedAction.args.query
+                  : message,
+              instruction,
+              preferredProvider: input.provider,
+              preferredModel: input.model,
+            });
+            updatedFile = editOutcome.file;
+            executedSteps.push({
+              tool: 'update_file',
+              summary: `Updated ${updatedFile.name} (v${updatedFile.version})`,
+            });
+            toolOutput = {
+              id: updatedFile.id,
+              name: updatedFile.name,
+              version: updatedFile.version,
+              preview: updatedFile.textContent.slice(0, 600),
+            };
+            break;
+          }
+          case 'generate_artifact': {
+            if (!this.artifactGenerator) {
+              toolOutput = { error: 'Artifact generator unavailable.' };
+              break;
+            }
+            const artPrompt =
+              typeof parsedAction.args.prompt === 'string' && parsedAction.args.prompt.trim()
+                ? parsedAction.args.prompt.trim()
+                : message;
+            const artKind =
+              parsedAction.args.kind === 'markdown_doc' ||
+              parsedAction.args.kind === 'mermaid_diagram'
+                ? parsedAction.args.kind
+                : 'auto';
+            createdArtifact = await this.artifactGenerator.generate(userId, {
+              prompt: artPrompt,
+              kind: artKind,
+              title:
+                typeof parsedAction.args.title === 'string'
+                  ? parsedAction.args.title
+                  : undefined,
+              repoId: input.repoId,
+              provider: input.provider,
+              model: input.model,
+            });
+            executedSteps.push({
+              tool: 'generate_artifact',
+              summary: `Created ${createdArtifact.title}`,
+            });
+            toolOutput = {
+              id: createdArtifact.id,
+              kind: createdArtifact.kind,
+              title: createdArtifact.title,
+            };
+            break;
+          }
+          case 'create_reminder': {
+            const title =
+              typeof parsedAction.args.title === 'string' && parsedAction.args.title.trim()
+                ? parsedAction.args.title.trim()
+                : message;
+            let dueDate: Date;
+            if (typeof parsedAction.args.dueAtIso === 'string') {
+              const candidate = new Date(parsedAction.args.dueAtIso);
+              dueDate = Number.isNaN(candidate.getTime())
+                ? new Date(Date.now() + 60 * 60_000)
+                : candidate;
+            } else if (typeof parsedAction.args.offsetMinutes === 'number') {
+              dueDate = new Date(
+                Date.now() + Math.max(1, parsedAction.args.offsetMinutes) * 60_000
+              );
+            } else {
+              dueDate = parseReminderRequest(message).dueAt;
+            }
+            createdReminder = await this.assistantStore.createReminder(userId, {
+              title,
+              dueAt: dueDate.toISOString(),
+              recurrenceRule:
+                typeof parsedAction.args.recurrenceRule === 'string'
+                  ? parsedAction.args.recurrenceRule
+                  : null,
+              source: 'assistant',
+            });
+            executedSteps.push({
+              tool: 'create_reminder',
+              summary: `Scheduled "${createdReminder.title}"`,
+            });
+            toolOutput = {
+              id: createdReminder.id,
+              title: createdReminder.title,
+              dueAt: createdReminder.dueAt,
+            };
+            break;
+          }
+          case 'save_memory': {
+            const content =
+              typeof parsedAction.args.content === 'string' &&
+              parsedAction.args.content.trim()
+                ? parsedAction.args.content.trim()
+                : message;
+            const category =
+              typeof parsedAction.args.category === 'string'
+                ? (parsedAction.args.category as MemoryCategory)
+                : inferMemoryCategory(content);
+            createdMemory = await this.assistantStore.createMemory(userId, {
+              category,
+              content,
+            });
+            executedSteps.push({
+              tool: 'save_memory',
+              summary: `Saved ${category} memory`,
+            });
+            toolOutput = { id: createdMemory.id, category: createdMemory.category };
+            break;
+          }
+          case 'create_coding_task': {
+            const targetRepo = findMatchingRepo(
+              message,
+              repos,
+              typeof parsedAction.args.repoId === 'string'
+                ? parsedAction.args.repoId
+                : input.repoId
+            );
+            if (!targetRepo) {
+              toolOutput = { error: 'No matching connected repository found.' };
+              break;
+            }
+            const taskPrompt =
+              typeof parsedAction.args.prompt === 'string' && parsedAction.args.prompt.trim()
+                ? parsedAction.args.prompt.trim()
+                : message;
+            createdTask = await this.launchCodingTask({
+              userId,
+              repo: targetRepo,
+              prompt: taskPrompt,
+              providerId: input.provider,
+              model: input.model,
+            });
+            executedSteps.push({
+              tool: 'create_coding_task',
+              summary: `Launched task on ${targetRepo.fullName}`,
+            });
+            toolOutput = { id: createdTask.id, repo: targetRepo.fullName };
+            break;
+          }
+          case 'get_briefing': {
+            executedSteps.push({
+              tool: 'get_briefing',
+              summary: 'Fetched reminders & active tasks',
+            });
+            toolOutput = {
+              briefing: buildFallbackChatReply({
+                userId,
+                message,
+                memories,
+                reminders,
+                recentTasks: await this.store.listUserTasks(userId),
+                connectedRepos: repos,
+              }),
+            };
+            break;
+          }
+          default:
+            toolOutput = { error: `Unknown tool "${parsedAction.tool}"` };
+        }
+      } catch (err) {
+        toolOutput = {
+          error: err instanceof Error ? err.message : 'Tool execution error',
+        };
+      }
+
+      observations.push({ step, tool: parsedAction.tool, result: toolOutput });
+    }
+
+    if (!finalMessageText) {
+      finalMessageText =
+        executedSteps.length > 0
+          ? `Done: ${executedSteps.map((s) => s.summary).join(' → ')}.`
+          : 'Processed your request.';
+    }
+
+    const resolvedIntent = createdArtifact
+      ? 'artifact'
+      : createdTask
+        ? 'coding'
+        : createdReminder
+          ? 'reminder'
+          : createdMemory
+            ? 'memory'
+            : 'chat';
+
+    const userMessage = await this.assistantStore.createAssistantMessage({
+      userId,
+      role: 'user',
+      intent: resolvedIntent,
+      content: message,
+      metadata: {
+        ...(input.provider ? { requestedProvider: input.provider } : {}),
+        ...(input.model ? { requestedModel: input.model } : {}),
+      },
+    });
+
+    const assistantMessage = await this.assistantStore.createAssistantMessage({
+      userId,
+      role: 'assistant',
+      intent: resolvedIntent,
+      content: finalMessageText,
+      metadata: {
+        provider: usedProvider,
+        ...(usedModel ? { model: usedModel } : {}),
+        ...(executedSteps.length > 0 ? { executedSteps } : {}),
+        ...(createdArtifact ? { artifactId: createdArtifact.id, kind: createdArtifact.kind } : {}),
+        ...(updatedFile ? { fileId: updatedFile.id, fileName: updatedFile.name, fileVersion: updatedFile.version } : {}),
+        ...(createdTask ? { taskId: createdTask.id, repoFullName: createdTask.repoFullName } : {}),
+        ...(createdReminder ? { reminderId: createdReminder.id, dueAt: createdReminder.dueAt } : {}),
+        ...(createdMemory ? { memoryId: createdMemory.id, category: createdMemory.category } : {}),
+      },
+    });
+
+    return {
+      userMessage,
+      assistantMessage,
+      ...(createdTask ? { createdTask } : {}),
+      ...(createdReminder ? { createdReminder } : {}),
+      ...(createdMemory ? { createdMemory } : {}),
+      ...(createdArtifact ? { createdArtifact } : {}),
+      ...(updatedFile ? { updatedFile } : {}),
+      ...(executedSteps.length > 0 ? { executedSteps } : {}),
+    };
+  }
+
   async handleChat(
     userId: string,
     input: AssistantChatInput
   ): Promise<AssistantChatResponse> {
     const message = input.message.trim();
+
+    // 0. If user explicitly attached a document or asks for review/Q&A on it:
+    // - Mutation prompts ("update", "rewrite", "edit", "save") use the tool/editor loop.
+    // - Inspection/grammar/summary prompts answer directly with the attached document in context.
+    if (input.attachedFileId) {
+      const attached = await this.assistantStore.findPersonalFileForUser(
+        input.attachedFileId,
+        userId
+      );
+      if (attached) {
+        const wantsFileEdit = /\b(update|edit|modify|rewrite|apply\s+changes|save)\b/i.test(
+          message
+        );
+        if (wantsFileEdit || isCompoundRequest(message)) {
+          return this.handleMultiStepToolLoop(userId, input);
+        }
+
+        const [memories, reminders, recentTasks, repos] = await Promise.all([
+          this.assistantStore.listMemoriesForUser(userId),
+          this.assistantStore.listRemindersForUser(userId),
+          this.store.listUserTasks(userId),
+          this.store.listConnectedRepos(userId),
+        ]);
+
+        const executedSteps: ExecutedToolStep[] = [
+          {
+            tool: 'read_file',
+            summary: `Read ${attached.name} (v${attached.version})`,
+          },
+        ];
+
+        const context: AssistantLlmContext = {
+          userId,
+          message,
+          preferredProvider: input.provider,
+          preferredModel: input.model,
+          attachedFile: attached,
+          memories,
+          reminders,
+          recentTasks,
+          connectedRepos: repos,
+        };
+
+        const rawReply = await this.llmResponder.generateReply(context);
+        const resolvedReply: AssistantLlmReply =
+          typeof rawReply === 'string'
+            ? {
+                content: rawReply,
+                provider: input.provider ?? 'local',
+                ...(input.model ? { model: input.model } : {}),
+              }
+            : rawReply ?? {
+                content: `Loaded ${attached.name} (${attached.textContent.length} chars), but no AI provider is currently online to analyze it.`,
+                provider: 'local',
+              };
+
+        const userMessage = await this.assistantStore.createAssistantMessage({
+          userId,
+          role: 'user',
+          intent: 'chat',
+          content: message,
+          metadata: {
+            attachedFileId: attached.id,
+            attachedFileName: attached.name,
+            ...(input.provider ? { requestedProvider: input.provider } : {}),
+            ...(input.model ? { requestedModel: input.model } : {}),
+          },
+        });
+
+        const assistantMessage = await this.assistantStore.createAssistantMessage({
+          userId,
+          role: 'assistant',
+          intent: 'chat',
+          content: resolvedReply.content,
+          metadata: {
+            provider: resolvedReply.provider,
+            ...(resolvedReply.model ? { model: resolvedReply.model } : {}),
+            fileId: attached.id,
+            fileName: attached.name,
+            fileVersion: attached.version,
+            executedSteps,
+          },
+        });
+
+        return {
+          userMessage,
+          assistantMessage,
+          updatedFile: attached,
+          executedSteps,
+        };
+      }
+    }
+
+    // 0b. Compound multi-step or general document workflows run through the tool loop
+    if (isDocumentOrFileRequest(message) || isCompoundRequest(message)) {
+      return this.handleMultiStepToolLoop(userId, input);
+    }
 
     // 1. Memory capture intent
     for (const pattern of MEMORY_PATTERNS) {
@@ -721,17 +1456,13 @@ export class CodieAssistantService {
         input.provider
       );
       if (resolvedCred) {
-        if (this.rateLimiter) {
-          const limit = this.rateLimiter.consume(userId);
-          if (!limit.allowed) {
-            throw Object.assign(
-              new Error(
-                `Task creation rate limit exceeded. Please retry in ${limit.retryAfterSeconds}s.`
-              ),
-              { statusCode: 429, retryAfterSeconds: limit.retryAfterSeconds }
-            );
-          }
-        }
+        const createdTask = await this.launchCodingTask({
+          userId,
+          repo: targetRepo,
+          prompt: message,
+          providerId: input.provider,
+          model: input.model,
+        });
 
         const userMessage = await this.assistantStore.createAssistantMessage({
           userId,
@@ -741,45 +1472,11 @@ export class CodieAssistantService {
           metadata: { repoId: targetRepo.id, repoFullName: targetRepo.fullName },
         });
 
-        const encryptedGithubToken =
-          resolvedCred.providerId === 'github_copilot'
-            ? null
-            : await this.store.getEncryptedGithubToken(userId);
-        const repoAccessToken = encryptedGithubToken
-          ? decryptSecret(encryptedGithubToken, this.credentialEncryptionKey)
-          : undefined;
-
-        const provider = this.getProvider(resolvedCred.providerId);
-        const created = await provider.createTask({
-          userId,
-          repoFullName: targetRepo.fullName,
-          baseBranch: targetRepo.defaultBranch,
-          prompt: message,
-          userCredentials: {
-            provider: resolvedCred.providerId,
-            token: resolvedCred.token,
-          },
-          ...(repoAccessToken ? { repoAccessToken } : {}),
-          ...(input.model ? { model: input.model } : {}),
-        });
-
-        const createdTask = await this.store.createTaskWithEvent({
-          repoId: targetRepo.id,
-          userId,
-          provider: resolvedCred.providerId,
-          providerTaskId: created.providerTaskId,
-          status: 'queued',
-          prompt: message,
-          baseBranch: targetRepo.defaultBranch,
-          ...(input.model ? { model: input.model } : {}),
-          repoFullName: targetRepo.fullName,
-        });
-
         const assistantMessage = await this.assistantStore.createAssistantMessage({
           userId,
           role: 'assistant',
           intent: 'coding',
-          content: `Launched ${resolvedCred.providerId}${input.model ? ` (${input.model})` : ''} task on ${targetRepo.fullName}. I'll notify you when edits or a PR are ready for review.`,
+          content: `Launched ${createdTask.provider}${input.model ? ` (${input.model})` : ''} task on ${targetRepo.fullName}. I'll notify you when edits or a PR are ready for review.`,
           metadata: {
             taskId: createdTask.id,
             provider: createdTask.provider,

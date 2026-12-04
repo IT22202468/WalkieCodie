@@ -10,6 +10,7 @@ import '../screens/codie/artifact_detail_screen.dart';
 import '../screens/codie/artifacts_screen.dart';
 import '../screens/codie/codie_home_shell.dart';
 import '../screens/codie/memories_screen.dart';
+import '../screens/codie/personal_files_screen.dart';
 import '../screens/dashboard/repos_screen.dart';
 import '../screens/dashboard/usage_screen.dart';
 import '../screens/task/task_detail_screen.dart';
@@ -60,6 +61,17 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) {
           final id = state.pathParameters['id'] ?? '';
           return ArtifactDetailScreen(key: ValueKey(id), artifactId: id);
+        },
+      ),
+      GoRoute(
+        path: '/files',
+        builder: (context, state) => const PersonalFilesScreen(),
+      ),
+      GoRoute(
+        path: '/files/:id',
+        builder: (context, state) {
+          final id = state.pathParameters['id'] ?? '';
+          return PersonalFileDetailScreen(key: ValueKey(id), fileId: id);
         },
       ),
       GoRoute(

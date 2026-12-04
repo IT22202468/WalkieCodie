@@ -293,7 +293,20 @@ flutter run
 
 ---
 
-## 16. Upcoming: Codie Personal Assistant Expansion (Phases 13–15)
+## 16. Personal Document Vault & Multi-Step Tool Router (Phase 13-Prep) — COMPLETED
+
+- [x] **Personal Document Vault (`@walkie-codie/db`, `@walkie-codie/shared-types`, `apps/backend`)**:
+  - Added `personal_files` table (`packages/db/src/schema.ts`, also created in Supabase) with version tracking (`version`, `updated_by`).
+  - Implemented `PersonalFileService` (`apps/backend/src/services/personal-file.service.ts`) supporting `.md`/`.txt`, full `.docx` extraction via `adm-zip`, PDF extraction via `unpdf`, general document matching, and AI-assisted document updates (`applyAiEdit`), exposed via `/files`, `/files/:id`, and `/files/:id/download` (`apps/backend/src/routes/files.routes.ts`).
+- [x] **Codie Multi-Step Tool Orchestrator (`apps/backend/src/services/codie-assistant.service.ts`)**:
+  - Added iterative 4-step JSON tool-calling loop (`list_files`, `read_file`, `update_file`, `generate_artifact`, `create_reminder`, `save_memory`, `create_coding_task`, `get_briefing`, `final_answer`), direct `attachedFileId` prompt inspection & editing, and deterministic edit fallback, recording `executedSteps` and returning `updatedFile`.
+- [x] **Flutter Chat Attachment & Inline Document Preview (`apps/mobile`)**:
+  - Added attach button (`file_picker` + paste dialog + dismissible attached-document chip) inside `CodieChatTab`, `/files` & `/files/:id` screens (`personal_files_screen.dart`), tool step pills, and `_InlinePersonalFilePreview` cards inside chat bubbles.
+- [x] **Verification**: `health.test.ts` and `phase1.test.ts`–`phase13_prep.test.ts` (14/14) passed; `dart analyze` (0 issues) and `flutter test` (18/18) passed.
+
+---
+
+## 17. Upcoming: Codie Personal Assistant Expansion (Phases 13–15)
 
 - **Phase 13 — Email & Calendar Connectors**: Summarize unread inbox mail (`imapflow` + App Password or Gmail OAuth) and sync Google Calendar schedules; draft replies with mandatory human tap-to-confirm gating.
 - **Phase 14 — WhatsApp Catch-up & Busy Digest**: Capture incoming WhatsApp notifications safely on Android via `NotificationListenerService` (`POST /inbox/ingest/notification`, zero WhatsApp ToS/ban risk) or optional isolated `Baileys` VPS bridge with prompt-injection isolation and manual send approval.

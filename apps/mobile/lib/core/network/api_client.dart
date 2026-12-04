@@ -24,8 +24,8 @@ class ApiClient {
     dio = Dio(
       BaseOptions(
         baseUrl: baseUrl ?? AppConstants.apiBaseUrl,
-        connectTimeout: const Duration(seconds: 10),
-        receiveTimeout: const Duration(seconds: 15),
+        connectTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(seconds: 90),
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
@@ -288,6 +288,7 @@ class ApiClient {
     String? repoId,
     String? provider,
     String? model,
+    String? attachedFileId,
   }) async {
     final response = await dio.post(
       '/assistant/chat',
@@ -296,6 +297,8 @@ class ApiClient {
         if (repoId != null && repoId.isNotEmpty) 'repoId': repoId,
         if (provider != null && provider.isNotEmpty) 'provider': provider,
         if (model != null && model.isNotEmpty) 'model': model,
+        if (attachedFileId != null && attachedFileId.isNotEmpty)
+          'attachedFileId': attachedFileId,
       },
     );
     return AssistantChatResponseModel.fromJson(response.data as Map<String, dynamic>);
@@ -448,5 +451,64 @@ class ApiClient {
 
   Future<void> deleteArtifact(String id) async {
     await dio.delete('/artifacts/$id');
+  }
+
+  Future<List<PersonalFileModel>> getPersonalFiles({String? category}) async {
+    final response = await dio.get(
+      '/files',
+      queryParameters:
+          category != null && category.isNotEmpty ? {'category': category} : null,
+    );
+    final payload = response.data as Map<String, dynamic>;
+    final list = payload['files'] as List<dynamic>? ?? const [];
+    return list
+        .map((item) => PersonalFileModel.fromJson(item as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<PersonalFileModel> getPersonalFile(String id) async {
+    final response = await dio.get('/files/$id');
+    return PersonalFileModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<PersonalFileModel> uploadPersonalFile({
+    required String name,
+    String? category,
+    String? mimeType,
+    String? textContent,
+    String? contentBase64,
+  }) async {
+    final response = await dio.post(
+      '/files',
+      data: {
+        'name': name,
+        'category': ?category,
+        'mimeType': ?mimeType,
+        'textContent': ?textContent,
+        'contentBase64': ?contentBase64,
+      },
+    );
+    return PersonalFileModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<PersonalFileModel> updatePersonalFile(
+    String id, {
+    String? name,
+    String? category,
+    String? textContent,
+  }) async {
+    final response = await dio.patch(
+      '/files/$id',
+      data: {
+        'name': ?name,
+        'category': ?category,
+        'textContent': ?textContent,
+      },
+    );
+    return PersonalFileModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<void> deletePersonalFile(String id) async {
+    await dio.delete('/files/$id');
   }
 }

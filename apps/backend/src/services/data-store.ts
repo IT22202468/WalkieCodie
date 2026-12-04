@@ -10,6 +10,7 @@ import {
   inArray,
   lte,
   memories,
+  personalFiles,
   reminders,
   repos,
   taskEvents,
@@ -32,6 +33,8 @@ import type {
   DevicePushToken,
   Memory,
   MemoryCategory,
+  PersonalFile,
+  PersonalFileCategory,
   ProviderId,
   ProviderUsageCount,
   RegisterPushTokenInput,
@@ -54,6 +57,7 @@ import {
   type AssistantDataStore,
   type CreateArtifactRecordInput,
   type CreateAssistantMessageInput,
+  type CreatePersonalFileRecordInput,
 } from './codie-store.js';
 
 export interface UpsertGitHubUserInput {
@@ -265,6 +269,23 @@ function toArtifactDto(row: typeof artifacts.$inferSelect): Artifact {
     linkedRepoId: row.linkedRepoId ?? null,
     exportedPath: row.exportedPath ?? null,
     exportedCommitUrl: row.exportedCommitUrl ?? null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+function toPersonalFileDto(
+  row: typeof personalFiles.$inferSelect
+): PersonalFile {
+  return {
+    id: row.id,
+    userId: row.userId,
+    name: row.name,
+    category: row.category as PersonalFileCategory,
+    mimeType: row.mimeType,
+    textContent: row.textContent,
+    version: row.version,
+    updatedBy: (row.updatedBy as 'user' | 'codie') ?? 'user',
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -1026,6 +1047,93 @@ export class DrizzleDataStore
       .delete(artifacts)
       .where(and(eq(artifacts.id, id), eq(artifacts.userId, userId)))
       .returning({ id: artifacts.id });
+
+    return deleted.length > 0;
+  }
+
+  async createPersonalFile(
+    input: CreatePersonalFileRecordInput
+  ): Promise<PersonalFile> {
+    const [row] = await this.db
+      .insert(personalFiles)
+      .values({
+        userId: input.userId,
+        name: input.name,
+        category: input.category,
+        mimeType: input.mimeType,
+        textContent: input.textContent,
+        version: 1,
+        updatedBy: input.updatedBy ?? 'user',
+      })
+      .returning();
+
+    return toPersonalFileDto(row);
+  }
+
+  async listPersonalFilesForUser(
+    userId: string,
+    category?: PersonalFileCategory
+  ): Promise<PersonalFile[]> {
+    const condition = category
+      ? and(eq(personalFiles.userId, userId), eq(personalFiles.category, category))
+      : eq(personalFiles.userId, userId);
+
+    const rows = await this.db
+      .select()
+      .from(personalFiles)
+      .where(condition)
+      .orderBy(desc(personalFiles.updatedAt));
+
+    return rows.map(toPersonalFileDto);
+  }
+
+  async findPersonalFileForUser(
+    id: string,
+    userId: string
+  ): Promise<PersonalFile | null> {
+    const [row] = await this.db
+      .select()
+      .from(personalFiles)
+      .where(and(eq(personalFiles.id, id), eq(personalFiles.userId, userId)))
+      .limit(1);
+
+    return row ? toPersonalFileDto(row) : null;
+  }
+
+  async updatePersonalFile(
+    id: string,
+    userId: string,
+    update: {
+      name?: string;
+      category?: PersonalFileCategory;
+      textContent?: string;
+      updatedBy?: 'user' | 'codie';
+    }
+  ): Promise<PersonalFile | null> {
+    const existing = await this.findPersonalFileForUser(id, userId);
+    if (!existing) return null;
+
+    const [updated] = await this.db
+      .update(personalFiles)
+      .set({
+        ...(update.name !== undefined ? { name: update.name } : {}),
+        ...(update.category !== undefined ? { category: update.category } : {}),
+        ...(update.textContent !== undefined ? { textContent: update.textContent } : {}),
+        updatedBy: update.updatedBy ?? 'user',
+        version: existing.version + 1,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(personalFiles.id, id), eq(personalFiles.userId, userId)))
+      .returning();
+
+    return updated ? toPersonalFileDto(updated) : null;
+  }
+
+  async deletePersonalFileForUser(id: string, userId: string): Promise<boolean> {
+    const deleted = await this.db
+      .delete(personalFiles)
+      .where(and(eq(personalFiles.id, id), eq(personalFiles.userId, userId)))
+      .returning({ id: personalFiles.id });
 
     return deleted.length > 0;
   }
