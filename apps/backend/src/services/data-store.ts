@@ -1,5 +1,6 @@
 import {
   and,
+  artifacts,
   asc,
   assistantMessages,
   cliRuns,
@@ -19,6 +20,8 @@ import {
 } from '@walkie-codie/db';
 import type { CliRunStore } from '@walkie-codie/providers';
 import type {
+  Artifact,
+  ArtifactKind,
   AssistantIntent,
   AssistantMessage,
   AssistantRole,
@@ -49,6 +52,7 @@ import type {
 import {
   computeSnoozedDueAt,
   type AssistantDataStore,
+  type CreateArtifactRecordInput,
   type CreateAssistantMessageInput,
 } from './codie-store.js';
 
@@ -244,6 +248,25 @@ function toMemoryDto(row: typeof memories.$inferSelect): Memory {
     category: row.category as MemoryCategory,
     content: row.content,
     createdAt: row.createdAt.toISOString(),
+  };
+}
+
+function toArtifactDto(row: typeof artifacts.$inferSelect): Artifact {
+  return {
+    id: row.id,
+    userId: row.userId,
+    kind: row.kind as ArtifactKind,
+    title: row.title,
+    prompt: row.prompt,
+    sourceContent: row.sourceContent,
+    renderedSvg: row.renderedSvg ?? null,
+    provider: row.provider ?? null,
+    model: row.model ?? null,
+    linkedRepoId: row.linkedRepoId ?? null,
+    exportedPath: row.exportedPath ?? null,
+    exportedCommitUrl: row.exportedCommitUrl ?? null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -925,6 +948,84 @@ export class DrizzleDataStore
       .delete(memories)
       .where(and(eq(memories.id, id), eq(memories.userId, userId)))
       .returning({ id: memories.id });
+
+    return deleted.length > 0;
+  }
+
+  async createArtifact(input: CreateArtifactRecordInput): Promise<Artifact> {
+    const [row] = await this.db
+      .insert(artifacts)
+      .values({
+        userId: input.userId,
+        kind: input.kind,
+        title: input.title,
+        prompt: input.prompt,
+        sourceContent: input.sourceContent,
+        renderedSvg: input.renderedSvg ?? null,
+        provider: input.provider ?? null,
+        model: input.model ?? null,
+        linkedRepoId: input.linkedRepoId ?? null,
+      })
+      .returning();
+
+    return toArtifactDto(row);
+  }
+
+  async listArtifactsForUser(
+    userId: string,
+    kind?: ArtifactKind
+  ): Promise<Artifact[]> {
+    const condition = kind
+      ? and(eq(artifacts.userId, userId), eq(artifacts.kind, kind))
+      : eq(artifacts.userId, userId);
+
+    const rows = await this.db
+      .select()
+      .from(artifacts)
+      .where(condition)
+      .orderBy(desc(artifacts.createdAt));
+
+    return rows.map(toArtifactDto);
+  }
+
+  async findArtifactForUser(id: string, userId: string): Promise<Artifact | null> {
+    const [row] = await this.db
+      .select()
+      .from(artifacts)
+      .where(and(eq(artifacts.id, id), eq(artifacts.userId, userId)))
+      .limit(1);
+
+    return row ? toArtifactDto(row) : null;
+  }
+
+  async updateArtifactExport(
+    id: string,
+    userId: string,
+    update: {
+      linkedRepoId: string;
+      exportedPath: string;
+      exportedCommitUrl?: string | null;
+    }
+  ): Promise<Artifact | null> {
+    const [updated] = await this.db
+      .update(artifacts)
+      .set({
+        linkedRepoId: update.linkedRepoId,
+        exportedPath: update.exportedPath,
+        exportedCommitUrl: update.exportedCommitUrl ?? null,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(artifacts.id, id), eq(artifacts.userId, userId)))
+      .returning();
+
+    return updated ? toArtifactDto(updated) : null;
+  }
+
+  async deleteArtifactForUser(id: string, userId: string): Promise<boolean> {
+    const deleted = await this.db
+      .delete(artifacts)
+      .where(and(eq(artifacts.id, id), eq(artifacts.userId, userId)))
+      .returning({ id: artifacts.id });
 
     return deleted.length > 0;
   }

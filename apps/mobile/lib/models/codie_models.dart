@@ -25,6 +25,7 @@ class AssistantMessageModel {
   String? get linkedTaskId => metadata['taskId'] as String?;
   String? get linkedReminderId => metadata['reminderId'] as String?;
   String? get linkedMemoryId => metadata['memoryId'] as String?;
+  String? get linkedArtifactId => metadata['artifactId'] as String?;
 
   factory AssistantMessageModel.fromJson(Map<String, dynamic> json) {
     return AssistantMessageModel(
@@ -113,12 +114,68 @@ class MemoryModel {
   }
 }
 
+class ArtifactModel {
+  final String id;
+  final String userId;
+  final String kind; // 'markdown_doc' | 'mermaid_diagram'
+  final String title;
+  final String prompt;
+  final String sourceContent;
+  final String? renderedSvg;
+  final String? provider;
+  final String? model;
+  final String? linkedRepoId;
+  final String? exportedPath;
+  final String? exportedCommitUrl;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+
+  const ArtifactModel({
+    required this.id,
+    required this.userId,
+    required this.kind,
+    required this.title,
+    required this.prompt,
+    required this.sourceContent,
+    this.renderedSvg,
+    this.provider,
+    this.model,
+    this.linkedRepoId,
+    this.exportedPath,
+    this.exportedCommitUrl,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  bool get isDiagram => kind == 'mermaid_diagram';
+
+  factory ArtifactModel.fromJson(Map<String, dynamic> json) {
+    return ArtifactModel(
+      id: json['id'] as String,
+      userId: json['userId'] as String,
+      kind: json['kind'] as String,
+      title: json['title'] as String,
+      prompt: json['prompt'] as String,
+      sourceContent: json['sourceContent'] as String,
+      renderedSvg: json['renderedSvg'] as String?,
+      provider: json['provider'] as String?,
+      model: json['model'] as String?,
+      linkedRepoId: json['linkedRepoId'] as String?,
+      exportedPath: json['exportedPath'] as String?,
+      exportedCommitUrl: json['exportedCommitUrl'] as String?,
+      createdAt: DateTime.parse(json['createdAt'] as String),
+      updatedAt: DateTime.parse(json['updatedAt'] as String),
+    );
+  }
+}
+
 class AssistantChatResponseModel {
   final AssistantMessageModel userMessage;
   final AssistantMessageModel assistantMessage;
   final TaskModel? createdTask;
   final ReminderModel? createdReminder;
   final MemoryModel? createdMemory;
+  final ArtifactModel? createdArtifact;
 
   const AssistantChatResponseModel({
     required this.userMessage,
@@ -126,6 +183,7 @@ class AssistantChatResponseModel {
     this.createdTask,
     this.createdReminder,
     this.createdMemory,
+    this.createdArtifact,
   });
 
   factory AssistantChatResponseModel.fromJson(Map<String, dynamic> json) {
@@ -144,6 +202,9 @@ class AssistantChatResponseModel {
           : null,
       createdMemory: json['createdMemory'] != null
           ? MemoryModel.fromJson(json['createdMemory'] as Map<String, dynamic>)
+          : null,
+      createdArtifact: json['createdArtifact'] != null
+          ? ArtifactModel.fromJson(json['createdArtifact'] as Map<String, dynamic>)
           : null,
     );
   }

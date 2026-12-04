@@ -32,6 +32,21 @@ final memoriesProvider = FutureProvider<List<MemoryModel>>((ref) async {
   return client.getMemories();
 });
 
+final artifactsProvider = FutureProvider<List<ArtifactModel>>((ref) async {
+  final authState = ref.watch(authStateProvider);
+  if (!authState.isAuthenticated) {
+    return const [];
+  }
+  final client = ref.watch(apiClientProvider);
+  return client.getArtifacts();
+});
+
+final artifactDetailProvider =
+    FutureProvider.family<ArtifactModel, String>((ref, id) async {
+  final client = ref.watch(apiClientProvider);
+  return client.getArtifact(id);
+});
+
 class ChatAiPreference {
   final String? provider; // null = Auto
   final String? model; // null/empty = Auto / saved default
@@ -88,6 +103,9 @@ class CodieChatSendingNotifier extends Notifier<bool> {
       }
       if (result.createdMemory != null) {
         ref.invalidate(memoriesProvider);
+      }
+      if (result.createdArtifact != null) {
+        ref.invalidate(artifactsProvider);
       }
       return result;
     } finally {
@@ -171,3 +189,59 @@ class MemoryActions {
 }
 
 final memoryActionsProvider = Provider<MemoryActions>((ref) => MemoryActions(ref));
+
+class ArtifactActions {
+  final Ref _ref;
+  ArtifactActions(this._ref);
+
+  Future<ArtifactModel> generate({
+    required String prompt,
+    String kind = 'auto',
+    String? title,
+    String? repoId,
+    String? provider,
+    String? model,
+  }) async {
+    final client = _ref.read(apiClientProvider);
+    final created = await client.generateArtifact(
+      prompt: prompt,
+      kind: kind,
+      title: title,
+      repoId: repoId,
+      provider: provider,
+      model: model,
+    );
+    _ref.invalidate(artifactsProvider);
+    return created;
+  }
+
+  Future<ArtifactModel> commitToRepo(
+    String id, {
+    required String repoId,
+    String? filePath,
+    String? branch,
+    String? commitMessage,
+    bool includeRenderedSvg = false,
+  }) async {
+    final client = _ref.read(apiClientProvider);
+    final updated = await client.commitArtifactToRepo(
+      id,
+      repoId: repoId,
+      filePath: filePath,
+      branch: branch,
+      commitMessage: commitMessage,
+      includeRenderedSvg: includeRenderedSvg,
+    );
+    _ref.invalidate(artifactsProvider);
+    _ref.invalidate(artifactDetailProvider(id));
+    return updated;
+  }
+
+  Future<void> delete(String id) async {
+    final client = _ref.read(apiClientProvider);
+    await client.deleteArtifact(id);
+    _ref.invalidate(artifactsProvider);
+  }
+}
+
+final artifactActionsProvider = Provider<ArtifactActions>((ref) => ArtifactActions(ref));

@@ -12,6 +12,7 @@ import type { HealthCheckResponse, ProviderId } from '@walkie-codie/shared-types
 import { env } from './config/env.js';
 import { createAuthPreHandler } from './middleware/auth.js';
 import { registerAssistantRoutes } from './routes/assistant.routes.js';
+import { registerArtifactsRoutes } from './routes/artifacts.routes.js';
 import { registerAuthRoutes } from './routes/auth.routes.js';
 import {
   registerCredentialsRoutes,
@@ -24,7 +25,12 @@ import { registerReposRoutes } from './routes/repos.routes.js';
 import { registerTasksRoutes } from './routes/tasks.routes.js';
 import { registerUsageRoutes } from './routes/usage.routes.js';
 import {
+  CodieArtifactService,
+  type MermaidSvgRenderer,
+} from './services/codie-artifact.service.js';
+import {
   CodieAssistantService,
+  ProviderBackedAssistantResponder,
   type AssistantLlmResponder,
 } from './services/codie-assistant.service.js';
 import {
@@ -56,6 +62,7 @@ export interface BuildAppOptions {
   cliRunStore?: CliRunStore;
   assistantStore?: AssistantDataStore;
   assistantLlmResponder?: AssistantLlmResponder;
+  mermaidRenderer?: MermaidSvgRenderer;
   githubService?: GitHubService;
   getProvider?: (id: ProviderId) => AgentTaskProvider;
   validateCredential?: CredentialValidator;
@@ -155,13 +162,25 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     intervalMs: options.pollerIntervalMs ?? 15_000,
     logger: app.log,
   });
+  const llmResponder =
+    options.assistantLlmResponder ??
+    new ProviderBackedAssistantResponder(store, credentialEncryptionKey);
+  const artifactService = new CodieArtifactService({
+    store,
+    assistantStore,
+    githubService,
+    credentialEncryptionKey,
+    llmResponder,
+    mermaidRenderer: options.mermaidRenderer,
+  });
   const assistantService = new CodieAssistantService({
     store,
     assistantStore,
     getProvider: resolveProvider,
     credentialEncryptionKey,
     rateLimiter: taskRateLimiter,
-    llmResponder: options.assistantLlmResponder,
+    llmResponder,
+    artifactGenerator: artifactService,
   });
   const reminderScheduler = new ReminderScheduler({
     assistantStore,
@@ -244,6 +263,13 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
 
   await registerMemoriesRoutes(app, {
     assistantStore,
+    authenticate,
+  });
+
+  await registerArtifactsRoutes(app, {
+    assistantStore,
+    artifactService,
+    rateLimiter: taskRateLimiter,
     authenticate,
   });
 

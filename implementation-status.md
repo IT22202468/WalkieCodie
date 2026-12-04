@@ -22,8 +22,8 @@ Last Updated: 2026-12-03
 | **Phase 9** | **Hardening, error states, retry logic, & polish** | **COMPLETED** | **2026-12-03** |
 | **Phase 10** | **Local CLI run persistence (`cli_runs` DB recovery)** | **COMPLETED** | **2026-12-03** |
 | **Phase 11** | **Codie assistant brain, memory, proactive briefings & reminders** | **COMPLETED** | **2026-12-03** |
-| Phase 12 | Documentation & Mermaid/SVG diagram generation + repo export | **NEXT UP** | Pending |
-| Phase 13 | Email inbox triage (`imapflow`/Gmail) & Google Calendar sync | PENDING | Pending |
+| **Phase 12** | **Documentation & Mermaid/SVG diagram generation + repo export** | **COMPLETED** | **2026-12-04** |
+| Phase 13 | Email inbox triage (`imapflow`/Gmail) & Google Calendar sync | **NEXT UP** | Pending |
 | Phase 14 | WhatsApp catch-up & busy digest (Android notification listener / bridge) | PENDING | Pending |
 | Phase 15 | TierHive VPS deployment (`wss://`/PM2/Caddy) & signed release APK | POSTPONED / LATER | Pending |
 
@@ -279,9 +279,22 @@ flutter run
 
 ---
 
-## 15. Upcoming: Codie Personal Assistant Expansion (Phases 12–15)
+## 15. Phase 12 Deliverables & Verification Checklist
 
-- **Phase 12 — Docs & Diagrams (`artifacts`)**: Generate Markdown docs and Mermaid/SVG architecture diagrams viewable in Flutter with optional one-tap export/commit to connected GitHub repos.
+- [x] **Schema, Types & Store (`@walkie-codie/db`, `@walkie-codie/shared-types`, `apps/backend`)**:
+  - Added `artifacts` table (`packages/db/src/schema.ts`) and `Artifact` / `GenerateArtifactInput` / `CommitArtifactInput` schemas (`packages/shared-types/src/codie.ts`).
+  - Implemented artifact CRUD & export persistence in `DrizzleDataStore` (`apps/backend/src/services/data-store.ts`) and `InMemoryAssistantStore` (`apps/backend/src/services/codie-store.ts`).
+  - Built `CodieArtifactService` (`apps/backend/src/services/codie-artifact.service.ts`) with Markdown/Mermaid generation via configured Gemini/Claude/Copilot AI, `KrokiMermaidRenderer` SVG conversion (with offline fallback), and GitHub file commit via `OctokitGitHubService.upsertRepositoryFile` (`apps/backend/src/services/github-oauth.service.ts`).
+  - Registered `/artifacts`, `/artifacts/:id`, `/artifacts/generate`, and `/artifacts/:id/commit` endpoints (`apps/backend/src/routes/artifacts.routes.ts`) and integrated `'artifact'` intent routing into `CodieAssistantService`.
+- [x] **Flutter Docs & Diagrams Viewer (`apps/mobile`)**:
+  - Added `ArtifactsScreen` (`/artifacts`), `ArtifactDetailScreen` (`/artifacts/:id`) with `flutter_svg` pinch/zoom diagram canvas (`InteractiveViewer`), `MarkdownDocView` renderer (`lib/widgets/markdown_doc_view.dart`), copy/source toggle, and GitHub commit export dialog.
+  - Rendered generated SVG diagrams and Markdown excerpts **inline inside `CodieChatTab` message bubbles** (`_InlineArtifactPreview`, tap-to-zoom into `/artifacts/:id`) without cluttering the top app bar.
+- [x] **Verification**: `health.test.ts` and `phase1.test.ts`–`phase12.test.ts` (13/13) passed; `dart analyze` (0 issues) and `flutter test` (17/17) passed.
+
+---
+
+## 16. Upcoming: Codie Personal Assistant Expansion (Phases 13–15)
+
 - **Phase 13 — Email & Calendar Connectors**: Summarize unread inbox mail (`imapflow` + App Password or Gmail OAuth) and sync Google Calendar schedules; draft replies with mandatory human tap-to-confirm gating.
 - **Phase 14 — WhatsApp Catch-up & Busy Digest**: Capture incoming WhatsApp notifications safely on Android via `NotificationListenerService` (`POST /inbox/ingest/notification`, zero WhatsApp ToS/ban risk) or optional isolated `Baileys` VPS bridge with prompt-injection isolation and manual send approval.
 - **Phase 15 — TierHive VPS Deployment & Release APK *(Postponed to Later)***: Host `apps/backend` on TierHive Maximum (4 GB RAM, 50 GB NVMe, PM2, Caddy HTTPS/`wss://`), configure remote OAuth callbacks, and build the signed release Android APK.

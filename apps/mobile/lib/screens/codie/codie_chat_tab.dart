@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/ui/app_messenger.dart';
 import '../../models/codie_models.dart';
@@ -7,6 +8,7 @@ import '../../models/provider_models.dart';
 import '../../providers/codie_provider.dart';
 import '../../providers/credentials_provider.dart';
 import '../../providers/repos_provider.dart';
+import '../../widgets/markdown_doc_view.dart';
 import '../../widgets/state_views.dart';
 
 class CodieChatTab extends ConsumerStatefulWidget {
@@ -29,6 +31,7 @@ class _CodieChatTabState extends ConsumerState<CodieChatTab> {
 
   static const List<String> _starterPrompts = [
     'Give me my briefing',
+    'Explain OAuth 2.0 flow in a diagram',
     'Remind me tomorrow at 9am to review sprint goals',
     'Remember that I prefer concise summaries',
   ];
@@ -258,7 +261,7 @@ class _CodieChatTabState extends ConsumerState<CodieChatTab> {
   }
 }
 
-class _MessageBubble extends StatelessWidget {
+class _MessageBubble extends ConsumerWidget {
   final AssistantMessageModel message;
   final VoidCallback? onOpenPlans;
 
@@ -268,7 +271,7 @@ class _MessageBubble extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final isUser = message.isUser;
     final colorScheme = Theme.of(context).colorScheme;
     final bubbleColor = isUser
@@ -354,6 +357,13 @@ class _MessageBubble extends StatelessWidget {
                 onPressed: () => context.push('/memories'),
                 icon: const Icon(Icons.psychology_outlined, size: 16),
                 label: const Text('Manage Memories'),
+              ),
+            ],
+            if (!isUser && message.linkedArtifactId != null) ...[
+              const SizedBox(height: 8),
+              _InlineArtifactPreview(
+                artifactId: message.linkedArtifactId!,
+                ref: ref,
               ),
             ],
           ],
@@ -474,6 +484,135 @@ class _ChatAiPickerSheetState extends ConsumerState<_ChatAiPickerSheet> {
               child: const Text('Apply'),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _InlineArtifactPreview extends StatelessWidget {
+  final String artifactId;
+  final WidgetRef ref;
+
+  const _InlineArtifactPreview({
+    required this.artifactId,
+    required this.ref,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final artifactAsync = ref.watch(artifactDetailProvider(artifactId));
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: () => context.push('/artifacts/$artifactId'),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: colorScheme.surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: colorScheme.outlineVariant),
+        ),
+        child: artifactAsync.when(
+          data: (artifact) {
+            if (artifact.isDiagram &&
+                artifact.renderedSvg != null &&
+                artifact.renderedSvg!.trim().isNotEmpty) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    height: 180,
+                    width: double.infinity,
+                    child: ClipRect(
+                      child: SvgPicture.string(
+                        artifact.renderedSvg!,
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          artifact.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const Text(
+                        'Tap to zoom',
+                        style: TextStyle(fontSize: 11, color: Colors.blueAccent),
+                      ),
+                    ],
+                  ),
+                ],
+              );
+            }
+
+            if (artifact.isDiagram) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    artifact.sourceContent,
+                    maxLines: 6,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Tap to expand diagram / commit',
+                    style: TextStyle(fontSize: 11, color: Colors.blueAccent),
+                  ),
+                ],
+              );
+            }
+
+            final snippet = artifact.sourceContent.length > 360
+                ? '${artifact.sourceContent.substring(0, 357)}...'
+                : artifact.sourceContent;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                MarkdownDocView(markdown: snippet),
+                const SizedBox(height: 6),
+                const Text(
+                  'Tap to open full doc / export',
+                  style: TextStyle(fontSize: 11, color: Colors.blueAccent),
+                ),
+              ],
+            );
+          },
+          loading: () => const Row(
+            children: [
+              SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              SizedBox(width: 8),
+              Text('Loading preview...', style: TextStyle(fontSize: 12)),
+            ],
+          ),
+          error: (_, _) => const Row(
+            children: [
+              Icon(Icons.description_outlined, size: 16),
+              SizedBox(width: 6),
+              Text(
+                'Open generated doc / diagram',
+                style: TextStyle(fontSize: 12, color: Colors.blueAccent),
+              ),
+            ],
+          ),
         ),
       ),
     );

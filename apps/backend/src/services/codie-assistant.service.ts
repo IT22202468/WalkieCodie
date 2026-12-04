@@ -8,8 +8,10 @@ import {
   type AgentTaskProvider,
 } from '@walkie-codie/providers';
 import type {
+  Artifact,
   AssistantChatInput,
   AssistantChatResponse,
+  GenerateArtifactInput,
   Memory,
   MemoryCategory,
   ProviderId,
@@ -45,6 +47,16 @@ export interface AssistantLlmResponder {
   generateReply(
     context: AssistantLlmContext
   ): Promise<AssistantLlmReply | string | null>;
+  generateFromPrompt?(params: {
+    userId: string;
+    prompt: string;
+    preferredProvider?: ProviderId;
+    preferredModel?: string;
+  }): Promise<AssistantLlmReply | null>;
+}
+
+export interface ArtifactGenerator {
+  generate(userId: string, input: GenerateArtifactInput): Promise<Artifact>;
 }
 
 export interface CodieAssistantServiceOptions {
@@ -54,6 +66,7 @@ export interface CodieAssistantServiceOptions {
   credentialEncryptionKey: string;
   rateLimiter?: SlidingWindowRateLimiter;
   llmResponder?: AssistantLlmResponder;
+  artifactGenerator?: ArtifactGenerator;
 }
 
 const REMINDER_PATTERNS = [
@@ -66,6 +79,14 @@ const MEMORY_PATTERNS = [
   /^remember(?:\s+that)?\s+(.+)$/i,
   /^(?:save|store)\s+(?:note|memory|preference)\s*[:\-]?\s*(.+)$/i,
   /^don'?t\s+forget\s+(?:that\s+)?(.+)$/i,
+];
+
+const ARTIFACT_PATTERNS = [
+  /^(draw|create|generate|make|build|show)\s+(me\s+)?(a\s+|an\s+)?(.*\b)?(diagram|flowchart|sequence\s+diagram|er\s+diagram|architecture\s+diagram)\b/i,
+  /\b(explain|describe|illustrate|visualize|show)\b.*\b(in|as|with|using)\s+(a\s+)?(diagram|flowchart|mermaid)\b/i,
+  /\bdiagram\s+(of|for|explaining)\b/i,
+  /^(write|create|generate|draft|prepare)\s+(me\s+)?(a\s+|an\s+)?(.*\b)?(documentation|docs|doc|readme|architecture\s+doc|spec)\b/i,
+  /^document\s+/i,
 ];
 
 const CODING_VERBS = [
@@ -485,19 +506,23 @@ export class ProviderBackedAssistantResponder implements AssistantLlmResponder {
     }
   }
 
-  async generateReply(context: AssistantLlmContext): Promise<AssistantLlmReply | null> {
-    const prompt = this.buildPrompt(context);
-    const providersToTry: ProviderId[] = context.preferredProvider
-      ? [context.preferredProvider]
+  async generateFromPrompt(params: {
+    userId: string;
+    prompt: string;
+    preferredProvider?: ProviderId;
+    preferredModel?: string;
+  }): Promise<AssistantLlmReply | null> {
+    const providersToTry: ProviderId[] = params.preferredProvider
+      ? [params.preferredProvider]
       : ['claude_routine', 'gemini_antigravity', 'github_copilot'];
 
     for (const providerId of providersToTry) {
       const encrypted = await this.store.getEncryptedUserCredential(
-        context.userId,
+        params.userId,
         providerId
       );
       if (!encrypted) {
-        if (context.preferredProvider) {
+        if (params.preferredProvider) {
           return {
             content: `${providerId} is not connected yet. Connect it under the Coding tab first, or switch Codie's chat model to Auto / another connected provider.`,
             provider: 'local',
@@ -509,24 +534,33 @@ export class ProviderBackedAssistantResponder implements AssistantLlmResponder {
       const secret = decryptSecret(encrypted, this.encryptionKey);
       const outcome =
         providerId === 'claude_routine'
-          ? await this.tryClaude(prompt, secret, context.preferredModel)
+          ? await this.tryClaude(params.prompt, secret, params.preferredModel)
           : providerId === 'gemini_antigravity'
-            ? await this.tryGemini(prompt, secret, context.preferredModel)
-            : await this.tryCopilotChat(prompt, secret, context.preferredModel);
+            ? await this.tryGemini(params.prompt, secret, params.preferredModel)
+            : await this.tryCopilotChat(params.prompt, secret, params.preferredModel);
 
       if (outcome.reply) {
         return outcome.reply;
       }
 
-      if (context.preferredProvider && outcome.errorReason) {
+      if (params.preferredProvider && outcome.errorReason) {
         return {
-          content: `Could not answer using ${providerId}${context.preferredModel ? ` (${context.preferredModel})` : ''}: ${outcome.errorReason}`,
+          content: `Could not answer using ${providerId}${params.preferredModel ? ` (${params.preferredModel})` : ''}: ${outcome.errorReason}`,
           provider: 'local',
         };
       }
     }
 
     return null;
+  }
+
+  async generateReply(context: AssistantLlmContext): Promise<AssistantLlmReply | null> {
+    return this.generateFromPrompt({
+      userId: context.userId,
+      prompt: this.buildPrompt(context),
+      preferredProvider: context.preferredProvider,
+      preferredModel: context.preferredModel,
+    });
   }
 }
 
@@ -537,6 +571,7 @@ export class CodieAssistantService {
   private readonly credentialEncryptionKey: string;
   private readonly rateLimiter?: SlidingWindowRateLimiter;
   private readonly llmResponder: AssistantLlmResponder;
+  private readonly artifactGenerator?: ArtifactGenerator;
 
   constructor(options: CodieAssistantServiceOptions) {
     this.store = options.store;
@@ -550,6 +585,7 @@ export class CodieAssistantService {
         options.store,
         options.credentialEncryptionKey
       );
+    this.artifactGenerator = options.artifactGenerator;
   }
 
   private async resolveCodingProviderForUser(
@@ -632,6 +668,48 @@ export class CodieAssistantService {
         metadata: { reminderId: createdReminder.id, dueAt: createdReminder.dueAt },
       });
       return { userMessage, assistantMessage, createdReminder };
+    }
+
+    // 2b. Docs & Diagram artifact generation intent
+    if (
+      this.artifactGenerator &&
+      ARTIFACT_PATTERNS.some((pattern) => pattern.test(message))
+    ) {
+      const userMessage = await this.assistantStore.createAssistantMessage({
+        userId,
+        role: 'user',
+        intent: 'artifact',
+        content: message,
+        metadata: {
+          ...(input.repoId ? { repoId: input.repoId } : {}),
+          ...(input.provider ? { requestedProvider: input.provider } : {}),
+          ...(input.model ? { requestedModel: input.model } : {}),
+        },
+      });
+      const createdArtifact = await this.artifactGenerator.generate(userId, {
+        prompt: message,
+        kind: 'auto',
+        repoId: input.repoId,
+        provider: input.provider,
+        model: input.model,
+      });
+      const label =
+        createdArtifact.kind === 'mermaid_diagram'
+          ? 'Mermaid diagram'
+          : 'Markdown document';
+      const assistantMessage = await this.assistantStore.createAssistantMessage({
+        userId,
+        role: 'assistant',
+        intent: 'artifact',
+        content: `Created ${label}: "${createdArtifact.title}". Tap below to preview${createdArtifact.renderedSvg ? ' the rendered diagram' : ''} or commit it to GitHub.`,
+        metadata: {
+          artifactId: createdArtifact.id,
+          kind: createdArtifact.kind,
+          ...(createdArtifact.provider ? { provider: createdArtifact.provider } : {}),
+          ...(createdArtifact.model ? { model: createdArtifact.model } : {}),
+        },
+      });
+      return { userMessage, assistantMessage, createdArtifact };
     }
 
     // 3. Coding task delegation intent

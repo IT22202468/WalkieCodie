@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { CliRunStore } from '@walkie-codie/providers';
 import type {
+  Artifact,
+  ArtifactKind,
   AssistantIntent,
   AssistantMessage,
   AssistantRole,
@@ -24,6 +26,18 @@ export interface CreateAssistantMessageInput {
   metadata?: Record<string, unknown>;
 }
 
+export interface CreateArtifactRecordInput {
+  userId: string;
+  kind: ArtifactKind;
+  title: string;
+  prompt: string;
+  sourceContent: string;
+  renderedSvg?: string | null;
+  provider?: string | null;
+  model?: string | null;
+  linkedRepoId?: string | null;
+}
+
 export interface AssistantDataStore {
   createAssistantMessage(input: CreateAssistantMessageInput): Promise<AssistantMessage>;
   listAssistantMessages(userId: string, limit?: number): Promise<AssistantMessage[]>;
@@ -41,6 +55,15 @@ export interface AssistantDataStore {
   createMemory(userId: string, input: CreateMemoryInput): Promise<Memory>;
   listMemoriesForUser(userId: string): Promise<Memory[]>;
   deleteMemoryForUser(id: string, userId: string): Promise<boolean>;
+  createArtifact(input: CreateArtifactRecordInput): Promise<Artifact>;
+  listArtifactsForUser(userId: string, kind?: ArtifactKind): Promise<Artifact[]>;
+  findArtifactForUser(id: string, userId: string): Promise<Artifact | null>;
+  updateArtifactExport(
+    id: string,
+    userId: string,
+    update: { linkedRepoId: string; exportedPath: string; exportedCommitUrl?: string | null }
+  ): Promise<Artifact | null>;
+  deleteArtifactForUser(id: string, userId: string): Promise<boolean>;
 }
 
 export function computeSnoozedDueAt(snoozeMinutes: number, from = new Date()): Date {
@@ -148,6 +171,7 @@ export class InMemoryAssistantStore implements AssistantDataStore {
   private readonly messages = new Map<string, AssistantMessage>();
   private readonly reminders = new Map<string, Reminder>();
   private readonly memories = new Map<string, Memory>();
+  private readonly artifacts = new Map<string, Artifact>();
 
   async createAssistantMessage(
     input: CreateAssistantMessageInput
@@ -299,6 +323,70 @@ export class InMemoryAssistantStore implements AssistantDataStore {
     const found = this.memories.get(id);
     if (!found || found.userId !== userId) return false;
     return this.memories.delete(id);
+  }
+
+  async createArtifact(input: CreateArtifactRecordInput): Promise<Artifact> {
+    const now = new Date().toISOString();
+    const artifact: Artifact = {
+      id: randomUUID(),
+      userId: input.userId,
+      kind: input.kind,
+      title: input.title,
+      prompt: input.prompt,
+      sourceContent: input.sourceContent,
+      renderedSvg: input.renderedSvg ?? null,
+      provider: input.provider ?? null,
+      model: input.model ?? null,
+      linkedRepoId: input.linkedRepoId ?? null,
+      exportedPath: null,
+      exportedCommitUrl: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.artifacts.set(artifact.id, artifact);
+    return artifact;
+  }
+
+  async listArtifactsForUser(
+    userId: string,
+    kind?: ArtifactKind
+  ): Promise<Artifact[]> {
+    return Array.from(this.artifacts.values())
+      .filter((a) => a.userId === userId && (!kind || a.kind === kind))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async findArtifactForUser(id: string, userId: string): Promise<Artifact | null> {
+    const found = this.artifacts.get(id);
+    return found && found.userId === userId ? found : null;
+  }
+
+  async updateArtifactExport(
+    id: string,
+    userId: string,
+    update: {
+      linkedRepoId: string;
+      exportedPath: string;
+      exportedCommitUrl?: string | null;
+    }
+  ): Promise<Artifact | null> {
+    const existing = await this.findArtifactForUser(id, userId);
+    if (!existing) return null;
+    const updated: Artifact = {
+      ...existing,
+      linkedRepoId: update.linkedRepoId,
+      exportedPath: update.exportedPath,
+      exportedCommitUrl: update.exportedCommitUrl ?? null,
+      updatedAt: new Date().toISOString(),
+    };
+    this.artifacts.set(id, updated);
+    return updated;
+  }
+
+  async deleteArtifactForUser(id: string, userId: string): Promise<boolean> {
+    const found = await this.findArtifactForUser(id, userId);
+    if (!found) return false;
+    return this.artifacts.delete(id);
   }
 }
 

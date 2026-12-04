@@ -22,6 +22,8 @@ import 'package:mobile/providers/usage_provider.dart';
 import 'package:mobile/screens/auth/connect_claude_screen.dart';
 import 'package:mobile/screens/auth/connect_copilot_screen.dart';
 import 'package:mobile/screens/auth/connect_gemini_screen.dart';
+import 'package:mobile/screens/codie/artifact_detail_screen.dart';
+import 'package:mobile/screens/codie/artifacts_screen.dart';
 import 'package:mobile/screens/dashboard/repos_screen.dart';
 import 'package:mobile/screens/dashboard/usage_screen.dart';
 import 'package:mobile/screens/task/task_detail_screen.dart';
@@ -746,5 +748,182 @@ void main() {
     expect(find.text('Plans & Reminders'), findsOneWidget);
     expect(find.text('Call Alice about release plan'), findsOneWidget);
     expect(find.text('daily'), findsOneWidget);
+  });
+
+  testWidgets('ArtifactsScreen lists docs and diagrams cleanly', (
+    WidgetTester tester,
+  ) async {
+    final diagramArtifact = ArtifactModel(
+      id: 'art-1',
+      userId: 'user-1',
+      kind: 'mermaid_diagram',
+      title: 'Auth Flow Diagram',
+      prompt: 'Draw auth flow',
+      sourceContent: 'flowchart TD\n  User --> Backend',
+      provider: 'gemini_antigravity',
+      model: 'gemini-4-hydrogen-high',
+      createdAt: DateTime.parse('2026-12-04T00:00:00Z'),
+      updatedAt: DateTime.parse('2026-12-04T00:00:00Z'),
+    );
+
+    final docArtifact = ArtifactModel(
+      id: 'art-2',
+      userId: 'user-1',
+      kind: 'markdown_doc',
+      title: 'API Overview',
+      prompt: 'Document backend API',
+      sourceContent: '# API Overview\n\n## Endpoints\n- GET /health',
+      provider: 'claude_routine',
+      model: 'sonnet',
+      createdAt: DateTime.parse('2026-12-04T00:01:00Z'),
+      updatedAt: DateTime.parse('2026-12-04T00:01:00Z'),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          artifactsProvider.overrideWith((ref) async => [diagramArtifact, docArtifact]),
+        ],
+        child: const MaterialApp(home: ArtifactsScreen()),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+    expect(find.text('Docs & Diagrams'), findsOneWidget);
+    expect(find.text('Auth Flow Diagram'), findsOneWidget);
+    expect(find.text('API Overview'), findsOneWidget);
+  });
+
+  testWidgets('ArtifactDetailScreen renders SVG diagram with source toggle and Markdown doc', (
+    WidgetTester tester,
+  ) async {
+    final diagramArtifact = ArtifactModel(
+      id: 'art-1',
+      userId: 'user-1',
+      kind: 'mermaid_diagram',
+      title: 'Auth Flow Diagram',
+      prompt: 'Draw auth flow',
+      sourceContent: 'flowchart TD\n  User --> Backend',
+      renderedSvg:
+          '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"><rect width="120" height="60"/></svg>',
+      provider: 'gemini_antigravity',
+      model: 'gemini-4-hydrogen-high',
+      createdAt: DateTime.parse('2026-12-04T00:00:00Z'),
+      updatedAt: DateTime.parse('2026-12-04T00:00:00Z'),
+    );
+
+    final docArtifact = ArtifactModel(
+      id: 'art-2',
+      userId: 'user-1',
+      kind: 'markdown_doc',
+      title: 'API Overview',
+      prompt: 'Document backend API',
+      sourceContent: '# API Overview\n\n## Endpoints\n- GET /health',
+      provider: 'claude_routine',
+      model: 'sonnet',
+      createdAt: DateTime.parse('2026-12-04T00:01:00Z'),
+      updatedAt: DateTime.parse('2026-12-04T00:01:00Z'),
+    );
+
+    final sharedOverrides = [
+      artifactDetailProvider('art-1').overrideWith((ref) async => diagramArtifact),
+      artifactDetailProvider('art-2').overrideWith((ref) async => docArtifact),
+      connectedReposProvider.overrideWith((ref) async => const []),
+    ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: sharedOverrides,
+        child: const MaterialApp(home: ArtifactDetailScreen(artifactId: 'art-1')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Auth Flow Diagram'), findsOneWidget);
+    expect(find.text('Pinch or drag to inspect diagram'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('View Source'));
+    await tester.pumpAndSettle();
+    expect(find.text('flowchart TD\n  User --> Backend'), findsOneWidget);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: sharedOverrides,
+        child: const MaterialApp(
+          home: ArtifactDetailScreen(key: ValueKey('doc'), artifactId: 'art-2'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('API Overview'), findsAtLeastNWidgets(1));
+    expect(find.text('Endpoints'), findsOneWidget);
+  });
+
+  testWidgets('CodieChatTab renders inline SVG diagram right inside chat bubble', (
+    WidgetTester tester,
+  ) async {
+    final mockUser = UserModel(
+      id: 'user-1',
+      githubUserId: '123456',
+      githubUsername: 'octocat',
+      avatarUrl: null,
+      createdAt: DateTime.parse('2026-12-01T00:00:00Z'),
+    );
+    final diagramArtifact = ArtifactModel(
+      id: 'art-inline-1',
+      userId: 'user-1',
+      kind: 'mermaid_diagram',
+      title: 'OAuth 2.0 Flow',
+      prompt: 'Explain OAuth 2.0 flow in a diagram',
+      sourceContent: 'flowchart LR\n  Phone --> Backend --> GitHub',
+      renderedSvg:
+          '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"><rect width="120" height="60"/></svg>',
+      provider: 'gemini_antigravity',
+      model: 'gemini-4-hydrogen-medium',
+      createdAt: DateTime.parse('2026-12-04T00:00:00Z'),
+      updatedAt: DateTime.parse('2026-12-04T00:00:00Z'),
+    );
+    final mockMessages = [
+      AssistantMessageModel(
+        id: 'msg-art-1',
+        userId: 'user-1',
+        role: 'assistant',
+        intent: 'artifact',
+        content: 'Created Mermaid diagram: "OAuth 2.0 Flow".',
+        metadata: const {
+          'artifactId': 'art-inline-1',
+          'kind': 'mermaid_diagram',
+          'provider': 'gemini_antigravity',
+          'model': 'gemini-4-hydrogen-medium',
+        },
+        createdAt: DateTime.parse('2026-12-04T00:00:00Z'),
+      ),
+    ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authStateProvider.overrideWith(
+            () => _TestAuthNotifier(
+              AuthState(status: AuthStatus.authenticated, user: mockUser),
+            ),
+          ),
+          assistantMessagesProvider.overrideWith((ref) async => mockMessages),
+          artifactDetailProvider('art-inline-1').overrideWith(
+            (ref) async => diagramArtifact,
+          ),
+          remindersProvider.overrideWith((ref) async => const []),
+          memoriesProvider.overrideWith((ref) async => const []),
+          connectedReposProvider.overrideWith((ref) async => const []),
+          tasksProvider.overrideWith((ref) async => const []),
+          credentialsProvider.overrideWith((ref) async => const []),
+          backendHealthProvider.overrideWith((ref) async => {'status': 'ok'}),
+        ],
+        child: const WalkieCodieApp(),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+    expect(find.text('OAuth 2.0 Flow'), findsOneWidget);
+    expect(find.text('Tap to zoom'), findsOneWidget);
   });
 }

@@ -48,6 +48,7 @@ class _CodieHomeShellState extends ConsumerState<CodieHomeShell> {
     ref.invalidate(assistantMessagesProvider);
     ref.invalidate(remindersProvider);
     ref.invalidate(memoriesProvider);
+    ref.invalidate(artifactsProvider);
   }
 
   @override

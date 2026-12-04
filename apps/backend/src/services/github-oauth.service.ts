@@ -22,6 +22,13 @@ export interface GitHubUserProfile {
   avatarUrl: string | null;
 }
 
+export interface UpsertRepositoryFileResult {
+  path: string;
+  sha?: string;
+  commitUrl?: string;
+  htmlUrl?: string;
+}
+
 export interface GitHubService {
   buildAuthorizeUrl(params: {
     clientId: string;
@@ -58,6 +65,17 @@ export interface GitHubService {
     accessToken: string,
     username: string
   ): Promise<CopilotPremiumUsage>;
+  upsertRepositoryFile?(
+    accessToken: string,
+    owner: string,
+    repo: string,
+    options: {
+      branch: string;
+      path: string;
+      content: string;
+      message: string;
+    }
+  ): Promise<UpsertRepositoryFileResult>;
 }
 
 export class OctokitGitHubService implements GitHubService {
@@ -331,5 +349,55 @@ export class OctokitGitHubService implements GitHubService {
         reason: 'Unable to reach GitHub billing API; showing local task counts.',
       };
     }
+  }
+
+  async upsertRepositoryFile(
+    accessToken: string,
+    owner: string,
+    repo: string,
+    options: {
+      branch: string;
+      path: string;
+      content: string;
+      message: string;
+    }
+  ): Promise<UpsertRepositoryFileResult> {
+    const octokit = new Octokit({ auth: accessToken });
+    const normalizedPath = options.path.replace(/^\/+/, '');
+    let existingSha: string | undefined;
+
+    try {
+      const existing = await octokit.rest.repos.getContent({
+        owner,
+        repo,
+        path: normalizedPath,
+        ref: options.branch,
+      });
+      if (!Array.isArray(existing.data) && 'sha' in existing.data) {
+        existingSha = existing.data.sha;
+      }
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      if (status !== 404) {
+        throw err;
+      }
+    }
+
+    const { data } = await octokit.rest.repos.createOrUpdateFileContents({
+      owner,
+      repo,
+      path: normalizedPath,
+      message: options.message,
+      content: Buffer.from(options.content, 'utf8').toString('base64'),
+      branch: options.branch,
+      ...(existingSha ? { sha: existingSha } : {}),
+    });
+
+    return {
+      path: normalizedPath,
+      sha: data.content?.sha,
+      commitUrl: data.commit.html_url,
+      htmlUrl: data.content?.html_url ?? data.commit.html_url,
+    };
   }
 }

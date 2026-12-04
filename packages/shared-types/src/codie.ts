@@ -126,11 +126,58 @@ export const CreateMemoryInputSchema = z.object({
 });
 export type CreateMemoryInput = z.infer<typeof CreateMemoryInputSchema>;
 
+export const ArtifactKindSchema = z.enum(['markdown_doc', 'mermaid_diagram']);
+export type ArtifactKind = z.infer<typeof ArtifactKindSchema>;
+
+export const ArtifactSchema = z.object({
+  id: z.string().uuid(),
+  userId: z.string().uuid(),
+  kind: ArtifactKindSchema,
+  title: z.string(),
+  prompt: z.string(),
+  sourceContent: z.string(),
+  renderedSvg: z.string().nullable().optional(),
+  provider: z.string().nullable().optional(),
+  model: z.string().nullable().optional(),
+  linkedRepoId: z.string().uuid().nullable().optional(),
+  exportedPath: z.string().nullable().optional(),
+  exportedCommitUrl: z.string().nullable().optional(),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+export type Artifact = z.infer<typeof ArtifactSchema>;
+
+export const GenerateArtifactInputSchema = z.object({
+  prompt: z.string().trim().min(1, 'Artifact prompt is required').max(4000),
+  kind: z.enum(['auto', 'markdown_doc', 'mermaid_diagram']).default('auto'),
+  title: z.string().trim().min(1).max(200).optional(),
+  repoId: z.string().uuid().optional(),
+  provider: ProviderIdSchema.optional(),
+  model: ModelIdSchema.optional(),
+});
+export type GenerateArtifactInput = z.infer<typeof GenerateArtifactInputSchema>;
+
+export const CommitArtifactInputSchema = z.object({
+  repoId: z.string().uuid(),
+  filePath: z
+    .string()
+    .trim()
+    .min(1)
+    .max(240)
+    .regex(/^[a-z0-9._/\-]+$/i, 'Invalid repository file path')
+    .optional(),
+  branch: z.string().trim().min(1).max(120).optional(),
+  commitMessage: z.string().trim().min(1).max(240).optional(),
+  includeRenderedSvg: z.boolean().default(false),
+});
+export type CommitArtifactInput = z.infer<typeof CommitArtifactInputSchema>;
+
 export const AssistantChatResponseSchema = z.object({
   userMessage: AssistantMessageSchema,
   assistantMessage: AssistantMessageSchema,
   createdTask: TaskSchema.optional(),
   createdReminder: ReminderSchema.optional(),
   createdMemory: MemorySchema.optional(),
+  createdArtifact: ArtifactSchema.optional(),
 });
 export type AssistantChatResponse = z.infer<typeof AssistantChatResponseSchema>;

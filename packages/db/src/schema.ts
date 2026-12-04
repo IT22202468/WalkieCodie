@@ -85,6 +85,7 @@ export const usersRelations = relations(users, ({ many }) => ({
   assistantMessages: many(assistantMessages),
   reminders: many(reminders),
   memories: many(memories),
+  artifacts: many(artifacts),
 }));
 
 export const userCredentialsRelations = relations(userCredentials, ({ one }) => ({
@@ -187,6 +188,28 @@ export const memories = pgTable('memories', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
+// Generated Markdown documentation & Mermaid/SVG architecture diagrams (Phase 12)
+export const artifacts = pgTable('artifacts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  kind: text('kind').notNull(), // 'markdown_doc' | 'mermaid_diagram'
+  title: text('title').notNull(),
+  prompt: text('prompt').notNull(),
+  sourceContent: text('source_content').notNull(),
+  renderedSvg: text('rendered_svg'),
+  provider: text('provider'),
+  model: text('model'),
+  linkedRepoId: uuid('linked_repo_id').references(() => repos.id, {
+    onDelete: 'set null',
+  }),
+  exportedPath: text('exported_path'),
+  exportedCommitUrl: text('exported_commit_url'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
 export const cliRunsRelations = relations(cliRuns, ({ one }) => ({
   user: one(users, {
     fields: [cliRuns.userId],
@@ -215,6 +238,17 @@ export const memoriesRelations = relations(memories, ({ one }) => ({
   }),
 }));
 
+export const artifactsRelations = relations(artifacts, ({ one }) => ({
+  user: one(users, {
+    fields: [artifacts.userId],
+    references: [users.id],
+  }),
+  linkedRepo: one(repos, {
+    fields: [artifacts.linkedRepoId],
+    references: [repos.id],
+  }),
+}));
+
 export type UserRow = typeof users.$inferSelect;
 export type NewUserRow = typeof users.$inferInsert;
 export type UserCredentialRow = typeof userCredentials.$inferSelect;
@@ -235,3 +269,5 @@ export type ReminderRow = typeof reminders.$inferSelect;
 export type NewReminderRow = typeof reminders.$inferInsert;
 export type MemoryRow = typeof memories.$inferSelect;
 export type NewMemoryRow = typeof memories.$inferInsert;
+export type ArtifactRow = typeof artifacts.$inferSelect;
+export type NewArtifactRow = typeof artifacts.$inferInsert;

@@ -382,4 +382,71 @@ class ApiClient {
   Future<void> deleteMemory(String id) async {
     await dio.delete('/memories/$id');
   }
+
+  Future<List<ArtifactModel>> getArtifacts({String? kind}) async {
+    final response = await dio.get(
+      '/artifacts',
+      queryParameters: kind != null && kind.isNotEmpty ? {'kind': kind} : null,
+    );
+    final payload = response.data as Map<String, dynamic>;
+    final list = payload['artifacts'] as List<dynamic>? ?? const [];
+    return list
+        .map((item) => ArtifactModel.fromJson(item as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<ArtifactModel> getArtifact(String id) async {
+    final response = await dio.get('/artifacts/$id');
+    return ArtifactModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<ArtifactModel> generateArtifact({
+    required String prompt,
+    String kind = 'auto',
+    String? title,
+    String? repoId,
+    String? provider,
+    String? model,
+  }) async {
+    final response = await dio.post(
+      '/artifacts/generate',
+      data: {
+        'prompt': prompt,
+        'kind': kind,
+        if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+        if (repoId != null && repoId.isNotEmpty) 'repoId': repoId,
+        if (provider != null && provider.isNotEmpty) 'provider': provider,
+        if (model != null && model.isNotEmpty) 'model': model,
+      },
+    );
+    return ArtifactModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<ArtifactModel> commitArtifactToRepo(
+    String id, {
+    required String repoId,
+    String? filePath,
+    String? branch,
+    String? commitMessage,
+    bool includeRenderedSvg = false,
+  }) async {
+    final response = await dio.post(
+      '/artifacts/$id/commit',
+      data: {
+        'repoId': repoId,
+        if (filePath != null && filePath.trim().isNotEmpty)
+          'filePath': filePath.trim(),
+        if (branch != null && branch.trim().isNotEmpty) 'branch': branch.trim(),
+        if (commitMessage != null && commitMessage.trim().isNotEmpty)
+          'commitMessage': commitMessage.trim(),
+        'includeRenderedSvg': includeRenderedSvg,
+      },
+    );
+    final payload = response.data as Map<String, dynamic>;
+    return ArtifactModel.fromJson(payload['artifact'] as Map<String, dynamic>);
+  }
+
+  Future<void> deleteArtifact(String id) async {
+    await dio.delete('/artifacts/$id');
+  }
 }

@@ -6,6 +6,8 @@ import '../screens/auth/connect_claude_screen.dart';
 import '../screens/auth/connect_copilot_screen.dart';
 import '../screens/auth/connect_gemini_screen.dart';
 import '../screens/auth/login_screen.dart';
+import '../screens/codie/artifact_detail_screen.dart';
+import '../screens/codie/artifacts_screen.dart';
 import '../screens/codie/codie_home_shell.dart';
 import '../screens/codie/memories_screen.dart';
 import '../screens/dashboard/repos_screen.dart';
@@ -48,6 +50,17 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/memories',
         builder: (context, state) => const MemoriesScreen(),
+      ),
+      GoRoute(
+        path: '/artifacts',
+        builder: (context, state) => const ArtifactsScreen(),
+      ),
+      GoRoute(
+        path: '/artifacts/:id',
+        builder: (context, state) {
+          final id = state.pathParameters['id'] ?? '';
+          return ArtifactDetailScreen(key: ValueKey(id), artifactId: id);
+        },
       ),
       GoRoute(
         path: '/login',
