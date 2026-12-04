@@ -3,19 +3,36 @@ import cors from '@fastify/cors';
 import sensible from '@fastify/sensible';
 import websocket from '@fastify/websocket';
 import { createDbClient } from '@walkie-codie/db';
-import { getProvider, type AgentTaskProvider } from '@walkie-codie/providers';
+import {
+  createProviderResolver,
+  type AgentTaskProvider,
+  type CliRunStore,
+} from '@walkie-codie/providers';
 import type { HealthCheckResponse, ProviderId } from '@walkie-codie/shared-types';
 import { env } from './config/env.js';
 import { createAuthPreHandler } from './middleware/auth.js';
+import { registerAssistantRoutes } from './routes/assistant.routes.js';
 import { registerAuthRoutes } from './routes/auth.routes.js';
 import {
   registerCredentialsRoutes,
   type CredentialValidator,
 } from './routes/credentials.routes.js';
 import { registerDevicesRoutes } from './routes/devices.routes.js';
+import { registerMemoriesRoutes } from './routes/memories.routes.js';
+import { registerRemindersRoutes } from './routes/reminders.routes.js';
 import { registerReposRoutes } from './routes/repos.routes.js';
 import { registerTasksRoutes } from './routes/tasks.routes.js';
 import { registerUsageRoutes } from './routes/usage.routes.js';
+import {
+  CodieAssistantService,
+  type AssistantLlmResponder,
+} from './services/codie-assistant.service.js';
+import {
+  InMemoryAssistantStore,
+  isAssistantDataStore,
+  isCliRunStore,
+  type AssistantDataStore,
+} from './services/codie-store.js';
 import { DrizzleDataStore, type DataStore } from './services/data-store.js';
 import {
   OctokitGitHubService,
@@ -30,17 +47,23 @@ import {
   SlidingWindowRateLimiter,
   type SlidingWindowRateLimiterOptions,
 } from './services/rate-limit.service.js';
+import { ReminderScheduler } from './services/reminder-scheduler.service.js';
 import { TaskPoller } from './services/task-poller.service.js';
 import { TaskStreamHub } from './services/task-stream.service.js';
 
 export interface BuildAppOptions {
   store?: DataStore;
+  cliRunStore?: CliRunStore;
+  assistantStore?: AssistantDataStore;
+  assistantLlmResponder?: AssistantLlmResponder;
   githubService?: GitHubService;
   getProvider?: (id: ProviderId) => AgentTaskProvider;
   validateCredential?: CredentialValidator;
   pushSender?: PushSender;
   enablePoller?: boolean;
   pollerIntervalMs?: number;
+  enableReminderScheduler?: boolean;
+  reminderIntervalMs?: number;
   taskCreateRateLimit?: SlidingWindowRateLimiterOptions | false;
   config?: {
     databaseUrl?: string;
@@ -99,8 +122,14 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   const store =
     options.store ??
     new DrizzleDataStore(createDbClient(options.config?.databaseUrl ?? env.DATABASE_URL));
+  const cliRunStore =
+    options.cliRunStore ?? (isCliRunStore(store) ? store : undefined);
+  const assistantStore =
+    options.assistantStore ??
+    (isAssistantDataStore(store) ? store : new InMemoryAssistantStore());
   const githubService = options.githubService ?? new OctokitGitHubService();
-  const resolveProvider = options.getProvider ?? getProvider;
+  const providerResolver = createProviderResolver({ cliRunStore });
+  const resolveProvider = options.getProvider ?? providerResolver.getProvider;
   const authenticate = createAuthPreHandler(jwtSecret);
 
   const pushSender =
@@ -124,6 +153,20 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     streamHub,
     pushService,
     intervalMs: options.pollerIntervalMs ?? 15_000,
+    logger: app.log,
+  });
+  const assistantService = new CodieAssistantService({
+    store,
+    assistantStore,
+    getProvider: resolveProvider,
+    credentialEncryptionKey,
+    rateLimiter: taskRateLimiter,
+    llmResponder: options.assistantLlmResponder,
+  });
+  const reminderScheduler = new ReminderScheduler({
+    assistantStore,
+    pushService,
+    intervalMs: options.reminderIntervalMs ?? 30_000,
     logger: app.log,
   });
 
@@ -188,13 +231,47 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     credentialEncryptionKey,
   });
 
+  await registerAssistantRoutes(app, {
+    assistantStore,
+    assistantService,
+    authenticate,
+  });
+
+  await registerRemindersRoutes(app, {
+    assistantStore,
+    authenticate,
+  });
+
+  await registerMemoriesRoutes(app, {
+    assistantStore,
+    authenticate,
+  });
+
   const shouldEnablePoller = options.enablePoller ?? env.NODE_ENV !== 'test';
   if (shouldEnablePoller) {
+    try {
+      const reconciled = await providerResolver.reconcileInterruptedRuns();
+      if (reconciled > 0) {
+        app.log.warn(
+          { reconciled },
+          'Marked interrupted CLI worker runs from previous session as failed'
+        );
+      }
+    } catch (err) {
+      app.log.warn({ err }, 'Could not reconcile interrupted CLI runs on startup');
+    }
     poller.start();
+  }
+
+  const shouldEnableReminderScheduler =
+    options.enableReminderScheduler ?? env.NODE_ENV !== 'test';
+  if (shouldEnableReminderScheduler) {
+    reminderScheduler.start();
   }
 
   app.addHook('onClose', async () => {
     poller.stop();
+    reminderScheduler.stop();
     streamHub.closeAll();
   });
 

@@ -17,13 +17,6 @@ class DashboardScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final authState = ref.watch(authStateProvider);
-    final healthAsync = ref.watch(backendHealthProvider);
-    final connectedReposAsync = ref.watch(connectedReposProvider);
-    final selectedRepo = ref.watch(selectedRepoProvider);
-    final hasCopilot = ref.watch(hasCopilotCredentialProvider);
-    final hasClaude = ref.watch(hasClaudeCredentialProvider);
-    final hasGemini = ref.watch(hasGeminiCredentialProvider);
-    final tasksAsync = ref.watch(tasksProvider);
 
     if (authState.status == AuthStatus.initial) {
       return const Scaffold(
@@ -39,7 +32,7 @@ class DashboardScreen extends ConsumerWidget {
           children: [
             Icon(Icons.terminal, color: Colors.blueAccent),
             SizedBox(width: 8),
-            Text('WalkieCodie'),
+            Text('Codie Coding'),
           ],
         ),
         actions: [
@@ -66,7 +59,27 @@ class DashboardScreen extends ConsumerWidget {
             ),
         ],
       ),
-      body: RefreshIndicator(
+      body: const DashboardBody(),
+    );
+  }
+}
+
+class DashboardBody extends ConsumerWidget {
+  const DashboardBody({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final authState = ref.watch(authStateProvider);
+    final healthAsync = ref.watch(backendHealthProvider);
+    final connectedReposAsync = ref.watch(connectedReposProvider);
+    final selectedRepo = ref.watch(selectedRepoProvider);
+    final hasCopilot = ref.watch(hasCopilotCredentialProvider);
+    final hasClaude = ref.watch(hasClaudeCredentialProvider);
+    final hasGemini = ref.watch(hasGeminiCredentialProvider);
+    final tasksAsync = ref.watch(tasksProvider);
+    final user = authState.user;
+
+    return RefreshIndicator(
         onRefresh: () async {
           ref.invalidate(backendHealthProvider);
           ref.invalidate(connectedReposProvider);
@@ -431,7 +444,6 @@ class DashboardScreen extends ConsumerWidget {
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 }

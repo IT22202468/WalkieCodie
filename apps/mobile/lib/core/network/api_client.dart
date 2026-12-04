@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import '../../models/codie_models.dart';
 import '../../models/credential_model.dart';
 import '../../models/diff_model.dart';
 import '../../models/github_repo_model.dart';
@@ -178,6 +179,7 @@ class ApiClient {
     required String prompt,
     String provider = 'github_copilot',
     String? baseBranch,
+    String? model,
   }) async {
     final response = await dio.post(
       '/tasks',
@@ -186,6 +188,7 @@ class ApiClient {
         'prompt': prompt,
         'provider': provider,
         if (baseBranch != null && baseBranch.isNotEmpty) 'baseBranch': baseBranch,
+        if (model != null && model.isNotEmpty) 'model': model,
       },
     );
     return TaskModel.fromJson(response.data as Map<String, dynamic>);
@@ -266,5 +269,117 @@ class ApiClient {
   Future<UsageSummaryModel> getUsage() async {
     final response = await dio.get('/usage');
     return UsageSummaryModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<List<AssistantMessageModel>> getAssistantMessages({int limit = 50}) async {
+    final response = await dio.get(
+      '/assistant/messages',
+      queryParameters: {'limit': limit},
+    );
+    final payload = response.data as Map<String, dynamic>;
+    final list = payload['messages'] as List<dynamic>? ?? const [];
+    return list
+        .map((item) => AssistantMessageModel.fromJson(item as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<AssistantChatResponseModel> sendAssistantChat({
+    required String message,
+    String? repoId,
+    String? provider,
+    String? model,
+  }) async {
+    final response = await dio.post(
+      '/assistant/chat',
+      data: {
+        'message': message,
+        if (repoId != null && repoId.isNotEmpty) 'repoId': repoId,
+        if (provider != null && provider.isNotEmpty) 'provider': provider,
+        if (model != null && model.isNotEmpty) 'model': model,
+      },
+    );
+    return AssistantChatResponseModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<void> clearAssistantMessages() async {
+    await dio.delete('/assistant/messages');
+  }
+
+  Future<List<ReminderModel>> getReminders({String? status}) async {
+    final response = await dio.get(
+      '/reminders',
+      queryParameters: status != null && status.isNotEmpty ? {'status': status} : null,
+    );
+    final payload = response.data as Map<String, dynamic>;
+    final list = payload['reminders'] as List<dynamic>? ?? const [];
+    return list
+        .map((item) => ReminderModel.fromJson(item as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<ReminderModel> createReminder({
+    required String title,
+    String? notes,
+    required DateTime dueAt,
+    String? recurrenceRule,
+  }) async {
+    final response = await dio.post(
+      '/reminders',
+      data: {
+        'title': title,
+        if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+        'dueAt': dueAt.toUtc().toIso8601String(),
+        if (recurrenceRule != null && recurrenceRule.isNotEmpty)
+          'recurrenceRule': recurrenceRule,
+      },
+    );
+    return ReminderModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<ReminderModel> updateReminder(
+    String id, {
+    String? title,
+    String? status,
+    DateTime? dueAt,
+    int? snoozeMinutes,
+  }) async {
+    final response = await dio.patch(
+      '/reminders/$id',
+      data: {
+        'title': ?title,
+        'status': ?status,
+        if (dueAt != null) 'dueAt': dueAt.toUtc().toIso8601String(),
+        'snoozeMinutes': ?snoozeMinutes,
+      },
+    );
+    return ReminderModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<void> deleteReminder(String id) async {
+    await dio.delete('/reminders/$id');
+  }
+
+  Future<List<MemoryModel>> getMemories() async {
+    final response = await dio.get('/memories');
+    final payload = response.data as Map<String, dynamic>;
+    final list = payload['memories'] as List<dynamic>? ?? const [];
+    return list
+        .map((item) => MemoryModel.fromJson(item as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<MemoryModel> createMemory({
+    required String category,
+    required String content,
+  }) async {
+    final response = await dio.post(
+      '/memories',
+      data: {'category': category, 'content': content},
+    );
+    return MemoryModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<void> deleteMemory(String id) async {
+    await dio.delete('/memories/$id');
   }
 }

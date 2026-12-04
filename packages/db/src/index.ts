@@ -3,7 +3,7 @@ import postgres from 'postgres';
 import * as schema from './schema.js';
 
 export * from './schema.js';
-export { and, asc, desc, eq, inArray } from 'drizzle-orm';
+export { and, asc, desc, eq, inArray, lte } from 'drizzle-orm';
 
 export type DbClient = PostgresJsDatabase<typeof schema>;
 

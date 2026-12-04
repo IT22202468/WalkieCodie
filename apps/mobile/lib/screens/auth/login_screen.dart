@@ -20,15 +20,15 @@ class LoginScreen extends ConsumerWidget {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(Icons.terminal, size: 64, color: Colors.blueAccent),
+                const Icon(Icons.auto_awesome, size: 64, color: Colors.blueAccent),
                 const SizedBox(height: 16),
                 const Text(
-                  'WalkieCodie',
+                  'Codie',
                   style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 8),
                 const Text(
-                  'Control remote AI coding agents right from your mobile phone.',
+                  'Your personal AI assistant & remote coding control plane.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: Colors.grey),
                 ),

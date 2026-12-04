@@ -6,7 +6,8 @@ import '../screens/auth/connect_claude_screen.dart';
 import '../screens/auth/connect_copilot_screen.dart';
 import '../screens/auth/connect_gemini_screen.dart';
 import '../screens/auth/login_screen.dart';
-import '../screens/dashboard/dashboard_screen.dart';
+import '../screens/codie/codie_home_shell.dart';
+import '../screens/codie/memories_screen.dart';
 import '../screens/dashboard/repos_screen.dart';
 import '../screens/dashboard/usage_screen.dart';
 import '../screens/task/task_detail_screen.dart';
@@ -39,7 +40,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     routes: [
       GoRoute(
         path: '/',
-        builder: (context, state) => const DashboardScreen(),
+        builder: (context, state) {
+          final tabParam = int.tryParse(state.uri.queryParameters['tab'] ?? '') ?? 0;
+          return CodieHomeShell(initialTab: tabParam);
+        },
+      ),
+      GoRoute(
+        path: '/memories',
+        builder: (context, state) => const MemoriesScreen(),
       ),
       GoRoute(
         path: '/login',

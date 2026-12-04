@@ -181,22 +181,41 @@ export class OctokitGitHubService implements GitHubService {
     repo: string,
     pullNumber: number
   ): Promise<PullRequestDiffPayload> {
-    const octokit = new Octokit({ auth: accessToken });
+    const fetchWithClient = async (octokit: Octokit) => {
+      const [{ data: pr }, rawFiles] = await Promise.all([
+        octokit.rest.pulls.get({
+          owner,
+          repo,
+          pull_number: pullNumber,
+        }),
+        octokit.paginate(octokit.rest.pulls.listFiles, {
+          owner,
+          repo,
+          pull_number: pullNumber,
+          per_page: 100,
+        }),
+      ]);
+      return { pr, rawFiles };
+    };
 
-    const [{ data: pr }, rawFiles] = await Promise.all([
-      octokit.rest.pulls.get({
-        owner,
-        repo,
-        pull_number: pullNumber,
-      }),
-      octokit.paginate(octokit.rest.pulls.listFiles, {
-        owner,
-        repo,
-        pull_number: pullNumber,
-        per_page: 100,
-      }),
-    ]);
+    let result: Awaited<ReturnType<typeof fetchWithClient>>;
+    try {
+      result = await fetchWithClient(new Octokit({ auth: accessToken }));
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      if (status === 401) {
+        // Fallback to unauthenticated public read when stored OAuth token expired/revoked
+        try {
+          result = await fetchWithClient(new Octokit());
+        } catch {
+          throw err;
+        }
+      } else {
+        throw err;
+      }
+    }
 
+    const { pr, rawFiles } = result;
     const files: PrDiffFile[] = rawFiles.map((file) => ({
       filename: file.filename,
       status: file.status,

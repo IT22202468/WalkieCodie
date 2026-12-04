@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../models/provider_models.dart';
 import '../models/repo_model.dart';
 import '../providers/credentials_provider.dart';
 import '../providers/repos_provider.dart';
@@ -16,6 +17,20 @@ class _SelectedProviderNotifier extends Notifier<String> {
 final selectedProviderProvider =
     NotifierProvider<_SelectedProviderNotifier, String>(
   _SelectedProviderNotifier.new,
+);
+
+class _SelectedCodingModelsNotifier extends Notifier<Map<String, String>> {
+  @override
+  Map<String, String> build() => const {};
+
+  void setModel(String providerId, String modelId) {
+    state = {...state, providerId: modelId};
+  }
+}
+
+final selectedCodingModelsProvider =
+    NotifierProvider<_SelectedCodingModelsNotifier, Map<String, String>>(
+  _SelectedCodingModelsNotifier.new,
 );
 
 class _ProviderUiMeta {
@@ -96,6 +111,7 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
   Future<void> _submit(
     RepoModel activeRepo,
     String selectedProvider,
+    String? selectedModel,
     _ProviderUiMeta meta,
   ) async {
     final prompt = _promptController.text.trim();
@@ -111,6 +127,7 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
           prompt: prompt,
           provider: selectedProvider,
           baseBranch: activeRepo.defaultBranch,
+          model: selectedModel != null && selectedModel.isNotEmpty ? selectedModel : null,
         );
 
     if (created != null && mounted) {
@@ -122,6 +139,11 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
   @override
   Widget build(BuildContext context) {
     final selectedProvider = ref.watch(selectedProviderProvider);
+    final selectedModelsMap = ref.watch(selectedCodingModelsProvider);
+    final modelOptions = codingModelsForProvider(selectedProvider);
+    final rawSelectedModel = selectedModelsMap[selectedProvider] ?? '';
+    final selectedModel =
+        modelOptions.any((m) => m.id == rawSelectedModel) ? rawSelectedModel : '';
     final hasCopilot = ref.watch(hasCopilotCredentialProvider);
     final hasClaude = ref.watch(hasClaudeCredentialProvider);
     final hasGemini = ref.watch(hasGeminiCredentialProvider);
@@ -228,6 +250,43 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
                 ],
               ),
               const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                key: ValueKey('coding-model-$selectedProvider-$selectedModel'),
+                initialValue: selectedModel,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: '${meta.displayName} Model',
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                items: modelOptions
+                    .map(
+                      (m) => DropdownMenuItem<String>(
+                        value: m.id,
+                        child: Text(
+                          m.label,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: createState.isSubmitting
+                    ? null
+                    : (val) {
+                        if (val != null) {
+                          ref
+                              .read(selectedCodingModelsProvider.notifier)
+                              .setModel(selectedProvider, val);
+                        }
+                      },
+              ),
+              const SizedBox(height: 10),
               TextField(
                 controller: _promptController,
                 minLines: 3,
@@ -262,7 +321,7 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
               FilledButton.icon(
                 onPressed: createState.isSubmitting
                     ? null
-                    : () => _submit(activeRepo, selectedProvider, meta),
+                    : () => _submit(activeRepo, selectedProvider, selectedModel, meta),
                 icon: createState.isSubmitting
                     ? const SizedBox(
                         width: 18,

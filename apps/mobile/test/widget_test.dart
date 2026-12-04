@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/app.dart';
+import 'package:mobile/models/codie_models.dart';
 import 'package:mobile/models/credential_model.dart';
 import 'package:mobile/models/diff_model.dart';
 import 'package:mobile/models/github_repo_model.dart';
@@ -13,6 +14,7 @@ import 'package:mobile/models/usage_model.dart';
 import 'package:mobile/models/user_model.dart';
 import 'package:mobile/providers/api_provider.dart';
 import 'package:mobile/providers/auth_provider.dart';
+import 'package:mobile/providers/codie_provider.dart';
 import 'package:mobile/providers/credentials_provider.dart';
 import 'package:mobile/providers/repos_provider.dart';
 import 'package:mobile/providers/tasks_provider.dart';
@@ -113,6 +115,9 @@ void main() {
               'timestamp': '2026-12-02T00:00:00.000Z',
             };
           }),
+          assistantMessagesProvider.overrideWith((ref) async => const []),
+          remindersProvider.overrideWith((ref) async => const []),
+          memoriesProvider.overrideWith((ref) async => const []),
         ],
         child: const WalkieCodieApp(),
       ),
@@ -120,9 +125,23 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    expect(find.text('WalkieCodie'), findsOneWidget);
+    // Lands on Codie Home shell with navigation tabs
+    expect(find.text('Codie'), findsWidgets);
+    expect(find.text("Hey, I'm Codie."), findsOneWidget);
+
+    // Switch to Coding tab
+    await tester.tap(find.text('Coding'));
+    await tester.pumpAndSettle();
+
     expect(find.text('@octocat'), findsOneWidget);
     expect(find.text('Send to Copilot'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('Add dark mode toggle'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
     expect(find.text('Add dark mode toggle'), findsOneWidget);
     expect(find.text('In Progress'), findsOneWidget);
 
@@ -482,16 +501,22 @@ void main() {
     expect(find.text('Copilot'), findsOneWidget);
     expect(find.text('Claude'), findsOneWidget);
     expect(find.text('Gemini'), findsOneWidget);
+    expect(find.text('Copilot Model'), findsOneWidget);
+    expect(find.text('Auto (Copilot Default)'), findsOneWidget);
     expect(find.text('Send to Copilot'), findsOneWidget);
 
     await tester.tap(find.text('Claude'));
     await tester.pumpAndSettle();
 
+    expect(find.text('Claude Model'), findsOneWidget);
+    expect(find.text('Auto (Saved Claude Default)'), findsOneWidget);
     expect(find.text('Send to Claude'), findsOneWidget);
 
     await tester.tap(find.text('Gemini'));
     await tester.pumpAndSettle();
 
+    expect(find.text('Gemini Model'), findsOneWidget);
+    expect(find.text('Auto (Saved Gemini Default)'), findsOneWidget);
     expect(find.text('Send to Gemini'), findsOneWidget);
   });
 
@@ -578,11 +603,16 @@ void main() {
               'timestamp': '2026-12-03T00:00:00.000Z',
             };
           }),
+          assistantMessagesProvider.overrideWith((ref) async => const []),
+          remindersProvider.overrideWith((ref) async => const []),
+          memoriesProvider.overrideWith((ref) async => const []),
         ],
         child: const WalkieCodieApp(),
       ),
     );
 
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Coding'));
     await tester.pumpAndSettle();
     expect(find.text('No agent tasks yet'), findsOneWidget);
   });
@@ -632,5 +662,89 @@ void main() {
     expect(find.text('Request Changes (Follow-up)'), findsOneWidget);
     Navigator.of(tester.element(find.text('Request Changes (Follow-up)'))).pop();
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('Codie home displays assistant chat messages and plans tab reminders', (
+    WidgetTester tester,
+  ) async {
+    final mockUser = UserModel(
+      id: 'user-1',
+      githubUserId: '123456',
+      githubUsername: 'octocat',
+      avatarUrl: null,
+      createdAt: DateTime.parse('2026-12-01T00:00:00Z'),
+    );
+
+    final mockMessages = [
+      AssistantMessageModel(
+        id: 'msg-1',
+        userId: 'user-1',
+        role: 'user',
+        intent: 'reminder',
+        content: 'Remind me tomorrow at 9am to call Alice',
+        metadata: const {},
+        createdAt: DateTime.parse('2026-12-03T08:00:00Z'),
+      ),
+      AssistantMessageModel(
+        id: 'msg-2',
+        userId: 'user-1',
+        role: 'assistant',
+        intent: 'reminder',
+        content: 'Scheduled reminder: "call Alice" for tomorrow.',
+        metadata: const {
+          'reminderId': 'rem-1',
+          'provider': 'gemini_antigravity',
+          'model': 'gemini-4-hydrogen-medium',
+        },
+        createdAt: DateTime.parse('2026-12-03T08:00:01Z'),
+      ),
+    ];
+
+    final mockReminders = [
+      ReminderModel(
+        id: 'rem-1',
+        userId: 'user-1',
+        title: 'Call Alice about release plan',
+        notes: 'Confirm Friday deployment window',
+        dueAt: DateTime.parse('2026-12-04T09:00:00Z'),
+        recurrenceRule: 'daily',
+        status: 'pending',
+        source: 'assistant',
+        createdAt: DateTime.parse('2026-12-03T08:00:01Z'),
+        updatedAt: DateTime.parse('2026-12-03T08:00:01Z'),
+      ),
+    ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authStateProvider.overrideWith(
+            () => _TestAuthNotifier(
+              AuthState(status: AuthStatus.authenticated, user: mockUser),
+            ),
+          ),
+          assistantMessagesProvider.overrideWith((ref) async => mockMessages),
+          remindersProvider.overrideWith((ref) async => mockReminders),
+          memoriesProvider.overrideWith((ref) async => const []),
+          connectedReposProvider.overrideWith((ref) async => const []),
+          tasksProvider.overrideWith((ref) async => const []),
+          credentialsProvider.overrideWith((ref) async => const []),
+          backendHealthProvider.overrideWith((ref) async => {'status': 'ok'}),
+        ],
+        child: const WalkieCodieApp(),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+    expect(find.text('AI: Auto'), findsOneWidget);
+    expect(find.text('Gemini • gemini-4-hydrogen-medium'), findsOneWidget);
+    expect(find.text('Scheduled reminder: "call Alice" for tomorrow.'), findsOneWidget);
+    expect(find.text('View in Plans'), findsOneWidget);
+
+    await tester.tap(find.text('View in Plans'));
+    await tester.pumpAndSettle();
+    expect(find.text('Plans & Reminders'), findsOneWidget);
+    expect(find.text('Call Alice about release plan'), findsOneWidget);
+    expect(find.text('daily'), findsOneWidget);
   });
 }

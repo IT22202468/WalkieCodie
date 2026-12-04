@@ -1,10 +1,15 @@
 import {
   and,
   asc,
+  assistantMessages,
+  cliRuns,
   desc,
   devicePushTokens,
   eq,
   inArray,
+  lte,
+  memories,
+  reminders,
   repos,
   taskEvents,
   tasks,
@@ -12,21 +17,40 @@ import {
   users,
   type DbClient,
 } from '@walkie-codie/db';
+import type { CliRunStore } from '@walkie-codie/providers';
 import type {
+  AssistantIntent,
+  AssistantMessage,
+  AssistantRole,
+  CliRunRecord,
   ConnectRepoInput,
+  CreateMemoryInput,
+  CreateReminderInput,
   DevicePushToken,
+  Memory,
+  MemoryCategory,
   ProviderId,
   ProviderUsageCount,
   RegisterPushTokenInput,
+  Reminder,
+  ReminderSource,
+  ReminderStatus,
   Repo,
   StatusUsageCount,
   Task,
+  TaskActivityEvent,
   TaskEvent,
   TaskEventType,
   TaskStatus,
+  UpdateReminderInput,
   User,
   UserCredentialSummary,
 } from '@walkie-codie/shared-types';
+import {
+  computeSnoozedDueAt,
+  type AssistantDataStore,
+  type CreateAssistantMessageInput,
+} from './codie-store.js';
 
 export interface UpsertGitHubUserInput {
   githubUserId: bigint;
@@ -43,6 +67,7 @@ export interface CreateTaskRecordInput {
   status: TaskStatus;
   prompt: string;
   baseBranch: string;
+  model?: string;
   repoFullName?: string;
 }
 
@@ -161,7 +186,70 @@ function toTaskEventDto(row: typeof taskEvents.$inferSelect): TaskEvent {
   };
 }
 
-export class DrizzleDataStore implements DataStore {
+function toCliRunDto(row: typeof cliRuns.$inferSelect): CliRunRecord {
+  return {
+    id: row.id,
+    userId: row.userId ?? null,
+    provider: row.provider as ProviderId,
+    repoFullName: row.repoFullName,
+    baseBranch: row.baseBranch,
+    branchName: row.branchName,
+    repoDir: row.repoDir,
+    sessionId: row.sessionId ?? null,
+    model: row.model ?? null,
+    status: row.status as TaskStatus,
+    prUrl: row.prUrl ?? null,
+    activityLog: Array.isArray(row.activityLog)
+      ? (row.activityLog as TaskActivityEvent[])
+      : [],
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+function toAssistantMessageDto(
+  row: typeof assistantMessages.$inferSelect
+): AssistantMessage {
+  return {
+    id: row.id,
+    userId: row.userId,
+    role: row.role as AssistantRole,
+    intent: row.intent as AssistantIntent,
+    content: row.content,
+    metadata: (row.metadata as Record<string, unknown>) ?? {},
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+function toReminderDto(row: typeof reminders.$inferSelect): Reminder {
+  return {
+    id: row.id,
+    userId: row.userId,
+    title: row.title,
+    notes: row.notes ?? null,
+    dueAt: row.dueAt.toISOString(),
+    recurrenceRule: row.recurrenceRule ?? null,
+    status: row.status as ReminderStatus,
+    source: row.source as ReminderSource,
+    notifiedAt: row.notifiedAt ? row.notifiedAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+function toMemoryDto(row: typeof memories.$inferSelect): Memory {
+  return {
+    id: row.id,
+    userId: row.userId,
+    category: row.category as MemoryCategory,
+    content: row.content,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export class DrizzleDataStore
+  implements DataStore, CliRunStore, AssistantDataStore
+{
   constructor(private readonly db: DbClient) {}
 
   async upsertGitHubUser(input: UpsertGitHubUserInput): Promise<User> {
@@ -376,6 +464,7 @@ export class DrizzleDataStore implements DataStore {
         prompt: input.prompt,
         provider: input.provider,
         baseBranch: input.baseBranch,
+        ...(input.model ? { model: input.model } : {}),
         providerTaskId: input.providerTaskId,
       },
     });
@@ -572,6 +661,272 @@ export class DrizzleDataStore implements DataStore {
       .where(eq(tasks.userId, userId));
 
     return summarizeUsageRows(rows);
+  }
+
+  async saveRun(record: CliRunRecord): Promise<void> {
+    const now = new Date();
+    await this.db
+      .insert(cliRuns)
+      .values({
+        id: record.id,
+        userId: record.userId ?? null,
+        provider: record.provider,
+        repoFullName: record.repoFullName,
+        baseBranch: record.baseBranch,
+        branchName: record.branchName,
+        repoDir: record.repoDir,
+        sessionId: record.sessionId ?? null,
+        model: record.model ?? null,
+        status: record.status,
+        prUrl: record.prUrl ?? null,
+        activityLog: record.activityLog ?? [],
+        createdAt: record.createdAt ? new Date(record.createdAt) : now,
+        updatedAt: record.updatedAt ? new Date(record.updatedAt) : now,
+      })
+      .onConflictDoUpdate({
+        target: cliRuns.id,
+        set: {
+          userId: record.userId ?? null,
+          sessionId: record.sessionId ?? null,
+          model: record.model ?? null,
+          status: record.status,
+          prUrl: record.prUrl ?? null,
+          activityLog: record.activityLog ?? [],
+          updatedAt: now,
+        },
+      });
+  }
+
+  async getRun(runId: string): Promise<CliRunRecord | null> {
+    const [row] = await this.db
+      .select()
+      .from(cliRuns)
+      .where(eq(cliRuns.id, runId))
+      .limit(1);
+
+    return row ? toCliRunDto(row) : null;
+  }
+
+  async markInterruptedRunsFailed(
+    provider: ProviderId,
+    message: string
+  ): Promise<number> {
+    const interrupted = await this.db
+      .select()
+      .from(cliRuns)
+      .where(
+        and(
+          eq(cliRuns.provider, provider),
+          inArray(cliRuns.status, ['queued', 'in_progress'])
+        )
+      );
+
+    if (interrupted.length === 0) return 0;
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+    for (const row of interrupted) {
+      const prevEvents = Array.isArray(row.activityLog)
+        ? (row.activityLog as TaskActivityEvent[])
+        : [];
+      await this.db
+        .update(cliRuns)
+        .set({
+          status: 'failed',
+          activityLog: [
+            ...prevEvents,
+            {
+              id: `${row.id}:reconcile:${Date.now()}`,
+              type: 'error',
+              message,
+              timestamp: nowIso,
+            },
+          ],
+          updatedAt: now,
+        })
+        .where(eq(cliRuns.id, row.id));
+    }
+
+    return interrupted.length;
+  }
+
+  async createAssistantMessage(
+    input: CreateAssistantMessageInput
+  ): Promise<AssistantMessage> {
+    const [row] = await this.db
+      .insert(assistantMessages)
+      .values({
+        userId: input.userId,
+        role: input.role,
+        intent: input.intent,
+        content: input.content,
+        metadata: input.metadata ?? {},
+      })
+      .returning();
+
+    return toAssistantMessageDto(row);
+  }
+
+  async listAssistantMessages(
+    userId: string,
+    limit = 50
+  ): Promise<AssistantMessage[]> {
+    const rows = await this.db
+      .select()
+      .from(assistantMessages)
+      .where(eq(assistantMessages.userId, userId))
+      .orderBy(desc(assistantMessages.createdAt))
+      .limit(Math.max(1, limit));
+
+    return rows.reverse().map(toAssistantMessageDto);
+  }
+
+  async clearAssistantMessages(userId: string): Promise<number> {
+    const deleted = await this.db
+      .delete(assistantMessages)
+      .where(eq(assistantMessages.userId, userId))
+      .returning({ id: assistantMessages.id });
+
+    return deleted.length;
+  }
+
+  async createReminder(
+    userId: string,
+    input: CreateReminderInput
+  ): Promise<Reminder> {
+    const [row] = await this.db
+      .insert(reminders)
+      .values({
+        userId,
+        title: input.title,
+        notes: input.notes ?? null,
+        dueAt: new Date(input.dueAt),
+        recurrenceRule: input.recurrenceRule ?? null,
+        status: 'pending',
+        source: input.source ?? 'manual',
+      })
+      .returning();
+
+    return toReminderDto(row);
+  }
+
+  async listRemindersForUser(
+    userId: string,
+    status?: ReminderStatus
+  ): Promise<Reminder[]> {
+    const condition = status
+      ? and(eq(reminders.userId, userId), eq(reminders.status, status))
+      : eq(reminders.userId, userId);
+
+    const rows = await this.db
+      .select()
+      .from(reminders)
+      .where(condition)
+      .orderBy(asc(reminders.dueAt));
+
+    return rows.map(toReminderDto);
+  }
+
+  async findReminderForUser(id: string, userId: string): Promise<Reminder | null> {
+    const [row] = await this.db
+      .select()
+      .from(reminders)
+      .where(and(eq(reminders.id, id), eq(reminders.userId, userId)))
+      .limit(1);
+
+    return row ? toReminderDto(row) : null;
+  }
+
+  async updateReminder(
+    id: string,
+    userId: string,
+    input: UpdateReminderInput & { notifiedAt?: Date | null }
+  ): Promise<Reminder | null> {
+    const now = new Date();
+    const snoozedDue =
+      input.snoozeMinutes !== undefined
+        ? computeSnoozedDueAt(input.snoozeMinutes, now)
+        : undefined;
+
+    const [updated] = await this.db
+      .update(reminders)
+      .set({
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.notes !== undefined ? { notes: input.notes } : {}),
+        ...(snoozedDue !== undefined
+          ? { dueAt: snoozedDue, status: input.status ?? 'snoozed', notifiedAt: null }
+          : input.dueAt !== undefined
+            ? { dueAt: new Date(input.dueAt) }
+            : {}),
+        ...(input.recurrenceRule !== undefined
+          ? { recurrenceRule: input.recurrenceRule }
+          : {}),
+        ...(input.status !== undefined && snoozedDue === undefined
+          ? { status: input.status }
+          : {}),
+        ...(input.notifiedAt !== undefined ? { notifiedAt: input.notifiedAt } : {}),
+        updatedAt: now,
+      })
+      .where(and(eq(reminders.id, id), eq(reminders.userId, userId)))
+      .returning();
+
+    return updated ? toReminderDto(updated) : null;
+  }
+
+  async deleteReminder(id: string, userId: string): Promise<boolean> {
+    const deleted = await this.db
+      .delete(reminders)
+      .where(and(eq(reminders.id, id), eq(reminders.userId, userId)))
+      .returning({ id: reminders.id });
+
+    return deleted.length > 0;
+  }
+
+  async listDuePendingReminders(asOf: Date): Promise<Reminder[]> {
+    const rows = await this.db
+      .select()
+      .from(reminders)
+      .where(
+        and(
+          inArray(reminders.status, ['pending', 'snoozed']),
+          lte(reminders.dueAt, asOf)
+        )
+      )
+      .orderBy(asc(reminders.dueAt));
+
+    return rows.map(toReminderDto);
+  }
+
+  async createMemory(userId: string, input: CreateMemoryInput): Promise<Memory> {
+    const [row] = await this.db
+      .insert(memories)
+      .values({
+        userId,
+        category: input.category ?? 'preference',
+        content: input.content,
+      })
+      .returning();
+
+    return toMemoryDto(row);
+  }
+
+  async listMemoriesForUser(userId: string): Promise<Memory[]> {
+    const rows = await this.db
+      .select()
+      .from(memories)
+      .where(eq(memories.userId, userId))
+      .orderBy(desc(memories.createdAt));
+
+    return rows.map(toMemoryDto);
+  }
+
+  async deleteMemoryForUser(id: string, userId: string): Promise<boolean> {
+    const deleted = await this.db
+      .delete(memories)
+      .where(and(eq(memories.id, id), eq(memories.userId, userId)))
+      .returning({ id: memories.id });
+
+    return deleted.length > 0;
   }
 }
 

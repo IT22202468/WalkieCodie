@@ -58,8 +58,9 @@ async function launchAndPersistTask(params: {
   prompt: string;
   providerId: ProviderId;
   baseBranch?: string;
+  model?: string;
 }) {
-  const { deps, request, reply, userId, repoId, prompt, providerId, baseBranch } = params;
+  const { deps, request, reply, userId, repoId, prompt, providerId, baseBranch, model } = params;
 
   if (deps.rateLimiter) {
     const limitResult = deps.rateLimiter.consume(userId);
@@ -102,6 +103,7 @@ async function launchAndPersistTask(params: {
       : undefined;
     const provider = deps.getProvider(providerId);
     const created = await provider.createTask({
+      userId,
       repoFullName: repo.fullName,
       baseBranch: resolvedBranch,
       prompt,
@@ -110,6 +112,7 @@ async function launchAndPersistTask(params: {
         token,
       },
       ...(repoAccessToken ? { repoAccessToken } : {}),
+      ...(model ? { model } : {}),
     });
     providerTaskId = created.providerTaskId;
   } catch (err) {
@@ -127,6 +130,7 @@ async function launchAndPersistTask(params: {
     status: 'queued',
     prompt,
     baseBranch: resolvedBranch,
+    ...(model ? { model } : {}),
     repoFullName: repo.fullName,
   });
 
@@ -222,7 +226,7 @@ export async function registerTasksRoutes(
       return reply.badRequest(parsed.error.issues[0]?.message ?? 'Invalid task payload');
     }
 
-    const { repoId, prompt, provider: providerId, baseBranch } = parsed.data;
+    const { repoId, prompt, provider: providerId, baseBranch, model } = parsed.data;
     return launchAndPersistTask({
       deps,
       request,
@@ -232,6 +236,7 @@ export async function registerTasksRoutes(
       prompt,
       providerId,
       baseBranch,
+      model,
     });
   });
 
@@ -254,6 +259,10 @@ export async function registerTasksRoutes(
         typeof submitEvent?.payload?.baseBranch === 'string'
           ? submitEvent.payload.baseBranch
           : undefined;
+      const model =
+        typeof submitEvent?.payload?.model === 'string'
+          ? submitEvent.payload.model
+          : undefined;
 
       return launchAndPersistTask({
         deps,
@@ -264,6 +273,7 @@ export async function registerTasksRoutes(
         prompt: detail.task.prompt,
         providerId: detail.task.provider,
         baseBranch,
+        model,
       });
     }
   );
@@ -341,6 +351,12 @@ export async function registerTasksRoutes(
         };
       } catch (err) {
         request.log.error(err, 'Failed to fetch PR diff from GitHub');
+        const status = (err as { status?: number })?.status;
+        if (status === 401) {
+          return reply.badGateway(
+            'GitHub access token expired or revoked. Sign out and sign in with GitHub again to view private repo diffs.'
+          );
+        }
         const message =
           err instanceof Error ? err.message : 'Failed to fetch PR diff from GitHub';
         return reply.badGateway(message);
@@ -378,13 +394,25 @@ export async function registerTasksRoutes(
       }
 
       const token = decryptSecret(encryptedProviderToken, deps.credentialEncryptionKey);
+      const encryptedGithubToken =
+        detail.task.provider === 'github_copilot'
+          ? null
+          : await deps.store.getEncryptedGithubToken(userId);
+      const repoAccessToken = encryptedGithubToken
+        ? decryptSecret(encryptedGithubToken, deps.credentialEncryptionKey)
+        : undefined;
       const provider = deps.getProvider(detail.task.provider);
 
       try {
-        await provider.sendFollowup(detail.task.providerTaskId, parsed.data.prompt, {
-          provider: detail.task.provider,
-          token,
-        });
+        await provider.sendFollowup(
+          detail.task.providerTaskId,
+          parsed.data.prompt,
+          {
+            provider: detail.task.provider,
+            token,
+          },
+          repoAccessToken
+        );
       } catch (err) {
         request.log.error(err, 'Failed to send task follow-up');
         const message =

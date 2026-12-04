@@ -1,6 +1,6 @@
 class AppConstants {
-  static const String appName = 'WalkieCodie';
-  static const String appSubtitle = 'AI Coding Agent Control Plane';
+  static const String appName = 'Codie';
+  static const String appSubtitle = 'Personal AI Assistant & Agent Control Plane';
 
   // Configurable via --dart-define=API_BASE_URL=https://...
   static const String apiBaseUrl = String.fromEnvironment(

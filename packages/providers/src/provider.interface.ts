@@ -6,11 +6,13 @@ import type {
 } from '@walkie-codie/shared-types';
 
 export interface CreateTaskInput {
+  userId?: string;
   repoFullName: string;
   baseBranch: string;
   prompt: string;
   userCredentials: ProviderCredentials;
   repoAccessToken?: string;
+  model?: string;
 }
 
 export interface TaskStatusResult {
@@ -26,7 +28,12 @@ export interface AgentTaskProvider {
 
   getTaskStatus(providerTaskId: string, creds: ProviderCredentials): Promise<TaskStatusResult>;
 
-  sendFollowup(providerTaskId: string, prompt: string, creds: ProviderCredentials): Promise<void>;
+  sendFollowup(
+    providerTaskId: string,
+    prompt: string,
+    creds: ProviderCredentials,
+    repoAccessToken?: string
+  ): Promise<void>;
 
   cancelTask(providerTaskId: string, creds: ProviderCredentials): Promise<void>;
 }

@@ -46,11 +46,19 @@ export const TaskEventSchema = z.object({
 });
 export type TaskEvent = z.infer<typeof TaskEventSchema>;
 
+export const ModelIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .regex(/^[a-z0-9][a-z0-9._:/-]{0,79}$/i, 'Invalid model identifier');
+
 export const CreateTaskInputSchema = z.object({
   repoId: z.string().uuid(),
   prompt: z.string().min(1, 'Prompt is required'),
   provider: ProviderIdSchema,
   baseBranch: z.string().optional(),
+  model: ModelIdSchema.optional(),
 });
 export type CreateTaskInput = z.infer<typeof CreateTaskInputSchema>;
 

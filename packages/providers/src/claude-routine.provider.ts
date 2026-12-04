@@ -8,6 +8,7 @@ import type {
 import {
   LocalGitCliOrchestrator,
   resolveCliBinary,
+  type CliRunStore,
   type CommandRunner,
 } from './local-git-cli.runner.js';
 import type {
@@ -27,6 +28,7 @@ export interface ClaudeRoutineProviderOptions {
   githubApiBaseUrl?: string;
   runner?: CommandRunner;
   fetchFn?: typeof fetch;
+  cliRunStore?: CliRunStore;
 }
 
 export type ParsedClaudeCredential =
@@ -388,7 +390,9 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
       apiBaseUrl: options.githubApiBaseUrl,
       fetchFn: options.fetchFn,
       runner: options.runner,
+      cliRunStore: options.cliRunStore,
       adapter: {
+        providerId: 'claude_routine',
         label: 'Claude Code CLI',
         idPrefix: CLAUDE_CLI_ID_PREFIX,
         gitAuthorName: 'WalkieCodie (Claude)',
@@ -454,10 +458,20 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
     return (await response.json()) as T;
   }
 
-  private async ensureAgentId(apiKey: string, configuredAgentId?: string): Promise<string> {
-    if (configuredAgentId) {
+  private async ensureAgentId(
+    apiKey: string,
+    configuredAgentId?: string,
+    modelOverride?: string
+  ): Promise<string> {
+    if (configuredAgentId && !modelOverride) {
       return configuredAgentId;
     }
+
+    const targetModel = modelOverride || this.defaultModel;
+    const targetName =
+      targetModel === this.defaultModel
+        ? WALKIE_CODIE_AGENT_NAME
+        : `${WALKIE_CODIE_AGENT_NAME}-${targetModel}`;
 
     const headers = this.buildManagedAgentsHeaders(apiKey);
     const listResp = await this.fetchFn(`${this.apiBaseUrl}/v1/agents?limit=50`, {
@@ -469,9 +483,7 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
       const listData = (await listResp.json()) as {
         data?: ManagedAgentsEntityListItem[];
       };
-      const existing = listData.data?.find(
-        (agent) => agent.name === WALKIE_CODIE_AGENT_NAME
-      );
+      const existing = listData.data?.find((agent) => agent.name === targetName);
       if (existing?.id) {
         return existing.id;
       }
@@ -483,8 +495,8 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
         method: 'POST',
         headers,
         body: JSON.stringify({
-          name: WALKIE_CODIE_AGENT_NAME,
-          model: this.defaultModel,
+          name: targetName,
+          model: targetModel,
           system:
             'You are an autonomous software engineering agent for WalkieCodie. Inspect the target repository cleanly, implement changes on a dedicated feature branch, run relevant tests, and open a GitHub Pull Request when ready.',
           tools: [{ type: 'agent_toolset_20260401' }],
@@ -555,11 +567,12 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
 
     if (credential.mode === 'claude_cli') {
       return this.cliOrchestrator.startTask({
+        userId: input.userId,
         repoFullName: input.repoFullName,
         baseBranch: input.baseBranch,
         prompt: input.prompt,
         repoAccessToken: input.repoAccessToken,
-        model: credential.model,
+        model: input.model?.trim() || credential.model,
       });
     }
 
@@ -594,8 +607,9 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
       return { providerTaskId: sessionId };
     }
 
+    const requestedModel = input.model?.trim();
     const [agentId, environmentId] = await Promise.all([
-      this.ensureAgentId(credential.apiKey, credential.agentId),
+      this.ensureAgentId(credential.apiKey, credential.agentId, requestedModel),
       this.ensureEnvironmentId(credential.apiKey, credential.environmentId),
     ]);
 
@@ -713,16 +727,17 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
   async sendFollowup(
     providerTaskId: string,
     prompt: string,
-    creds: ProviderCredentials
+    creds: ProviderCredentials,
+    repoAccessToken?: string
   ): Promise<void> {
     if (providerTaskId.startsWith(CLAUDE_CLI_ID_PREFIX)) {
-      this.cliOrchestrator.sendFollowup(providerTaskId, prompt);
+      await this.cliOrchestrator.sendFollowup(providerTaskId, prompt, repoAccessToken);
       return;
     }
 
     const credential = parseClaudeCredential(creds.token);
     if (credential.mode === 'claude_cli') {
-      this.cliOrchestrator.sendFollowup(providerTaskId, prompt);
+      await this.cliOrchestrator.sendFollowup(providerTaskId, prompt, repoAccessToken);
       return;
     }
     if (credential.mode === 'routine_trigger') {
@@ -754,13 +769,13 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
     creds: ProviderCredentials
   ): Promise<void> {
     if (providerTaskId.startsWith(CLAUDE_CLI_ID_PREFIX)) {
-      this.cliOrchestrator.cancel(providerTaskId);
+      await this.cliOrchestrator.cancel(providerTaskId);
       return;
     }
 
     const credential = parseClaudeCredential(creds.token);
     if (credential.mode === 'claude_cli') {
-      this.cliOrchestrator.cancel(providerTaskId);
+      await this.cliOrchestrator.cancel(providerTaskId);
       return;
     }
     if (credential.mode === 'routine_trigger') {
@@ -789,5 +804,9 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
         headers,
       }
     );
+  }
+
+  async reconcileInterruptedRuns(): Promise<number> {
+    return this.cliOrchestrator.reconcileInterruptedRuns();
   }
 }

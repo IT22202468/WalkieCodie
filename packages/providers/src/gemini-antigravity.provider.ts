@@ -5,6 +5,7 @@ import {
   LocalGitCliOrchestrator,
   parseRepoFullName,
   resolveCliBinary,
+  type CliRunStore,
   type CommandRunner,
 } from './local-git-cli.runner.js';
 import type {
@@ -25,6 +26,7 @@ export interface GeminiAntigravityProviderOptions {
   apiBaseUrl?: string;
   fetchFn?: typeof fetch;
   runner?: CommandRunner;
+  cliRunStore?: CliRunStore;
 }
 
 export interface ParsedAntigravityConfig {
@@ -105,7 +107,9 @@ export class GeminiAntigravityProvider implements AgentTaskProvider {
       apiBaseUrl: options.apiBaseUrl,
       fetchFn: options.fetchFn,
       runner: options.runner,
+      cliRunStore: options.cliRunStore,
       adapter: {
+        providerId: 'gemini_antigravity',
         label: 'Antigravity CLI',
         idPrefix: 'agy_',
         gitAuthorName: 'WalkieCodie (Antigravity)',
@@ -152,11 +156,12 @@ export class GeminiAntigravityProvider implements AgentTaskProvider {
     parseRepoFullName(input.repoFullName);
     const config = parseAntigravityConfig(input.userCredentials.token);
     return this.orchestrator.startTask({
+      userId: input.userId,
       repoFullName: input.repoFullName,
       baseBranch: input.baseBranch,
       prompt: input.prompt,
       repoAccessToken: input.repoAccessToken,
-      model: config.model,
+      model: input.model?.trim() || config.model,
     });
   }
 
@@ -170,15 +175,20 @@ export class GeminiAntigravityProvider implements AgentTaskProvider {
   async sendFollowup(
     providerTaskId: string,
     prompt: string,
-    _creds: ProviderCredentials
+    _creds: ProviderCredentials,
+    repoAccessToken?: string
   ): Promise<void> {
-    this.orchestrator.sendFollowup(providerTaskId, prompt);
+    await this.orchestrator.sendFollowup(providerTaskId, prompt, repoAccessToken);
   }
 
   async cancelTask(
     providerTaskId: string,
     _creds: ProviderCredentials
   ): Promise<void> {
-    this.orchestrator.cancel(providerTaskId);
+    await this.orchestrator.cancel(providerTaskId);
+  }
+
+  async reconcileInterruptedRuns(): Promise<number> {
+    return this.orchestrator.reconcileInterruptedRuns();
   }
 }

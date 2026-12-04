@@ -1,0 +1,778 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import {
+  parseAntigravityConfig,
+  parseClaudeCredential,
+  resolveAgyBinary,
+  resolveClaudeBinary,
+  type AgentTaskProvider,
+} from '@walkie-codie/providers';
+import type {
+  AssistantChatInput,
+  AssistantChatResponse,
+  Memory,
+  MemoryCategory,
+  ProviderId,
+  Reminder,
+  Repo,
+  Task,
+} from '@walkie-codie/shared-types';
+import { decryptSecret } from '../utils/crypto.js';
+import type { AssistantDataStore } from './codie-store.js';
+import type { DataStore } from './data-store.js';
+import type { SlidingWindowRateLimiter } from './rate-limit.service.js';
+
+const execFileAsync = promisify(execFile);
+
+export interface AssistantLlmContext {
+  userId: string;
+  message: string;
+  preferredProvider?: ProviderId;
+  preferredModel?: string;
+  memories: Memory[];
+  reminders: Reminder[];
+  recentTasks: Task[];
+  connectedRepos: Repo[];
+}
+
+export interface AssistantLlmReply {
+  content: string;
+  provider: ProviderId | 'local';
+  model?: string;
+}
+
+export interface AssistantLlmResponder {
+  generateReply(
+    context: AssistantLlmContext
+  ): Promise<AssistantLlmReply | string | null>;
+}
+
+export interface CodieAssistantServiceOptions {
+  store: DataStore;
+  assistantStore: AssistantDataStore;
+  getProvider: (id: ProviderId) => AgentTaskProvider;
+  credentialEncryptionKey: string;
+  rateLimiter?: SlidingWindowRateLimiter;
+  llmResponder?: AssistantLlmResponder;
+}
+
+const REMINDER_PATTERNS = [
+  /^remind\s+me\b/i,
+  /^(set|create|add|schedule)\s+(a\s+)?reminder\b/i,
+  /^schedule\s+(a\s+)?(plan|meeting|call|task)\b/i,
+];
+
+const MEMORY_PATTERNS = [
+  /^remember(?:\s+that)?\s+(.+)$/i,
+  /^(?:save|store)\s+(?:note|memory|preference)\s*[:\-]?\s*(.+)$/i,
+  /^don'?t\s+forget\s+(?:that\s+)?(.+)$/i,
+];
+
+const CODING_VERBS = [
+  'fix',
+  'implement',
+  'refactor',
+  'build',
+  'create pr',
+  'open pr',
+  'add test',
+  'debug',
+  'update code',
+  'run agent',
+  'code ',
+];
+
+const DEFAULT_PROVIDER_PRIORITY: ProviderId[] = [
+  'gemini_antigravity',
+  'claude_routine',
+  'github_copilot',
+];
+
+function inferMemoryCategory(content: string): MemoryCategory {
+  const lower = content.toLowerCase();
+  if (/(call|email|phone|whatsapp|meet|contact|friend|boss)/.test(lower)) {
+    return 'contact';
+  }
+  if (/(plan|trip|flight|deadline|tomorrow|next week|goal)/.test(lower)) {
+    return 'plan';
+  }
+  if (/(repo|project|walkie|codie|branch|flutter|backend|stack)/.test(lower)) {
+    return 'project';
+  }
+  return 'preference';
+}
+
+function extractRelativeOffsetMs(text: string): number | null {
+  const relMatch = text.match(
+    /\bin\s+(\d+)\s*(min|mins|minute|minutes|hr|hrs|hour|hours|day|days)\b/i
+  );
+  if (!relMatch) return null;
+
+  const amount = Number.parseInt(relMatch[1], 10);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+
+  const unit = relMatch[2].toLowerCase();
+  if (unit.startsWith('min')) return amount * 60_000;
+  if (unit.startsWith('hr') || unit.startsWith('hour')) return amount * 3_600_000;
+  if (unit.startsWith('day')) return amount * 86_400_000;
+  return null;
+}
+
+function extractTimeOfDay(text: string): { hour: number; minute: number } | null {
+  const match = text.match(/\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i);
+  if (!match) return null;
+
+  const rawHour = Number.parseInt(match[1], 10);
+  const minute = match[2] ? Number.parseInt(match[2], 10) : 0;
+  const meridiem = match[3]?.toLowerCase();
+
+  if (!match[2] && !meridiem) {
+    // Avoid mistaking random standalone numbers ("5 items") for a clock time without "at" + am/pm
+    return null;
+  }
+  if (rawHour > 23 || minute > 59) return null;
+
+  let hour = rawHour;
+  if (meridiem === 'pm' && hour < 12) hour += 12;
+  if (meridiem === 'am' && hour === 12) hour = 0;
+  return { hour, minute };
+}
+
+export function parseReminderRequest(
+  message: string,
+  now = new Date()
+): { title: string; dueAt: Date; recurrenceRule: string | null } {
+  const lower = message.toLowerCase();
+  const recurrenceRule = /\b(every day|daily)\b/i.test(lower)
+    ? 'daily'
+    : /\b(every week|weekly)\b/i.test(lower)
+      ? 'weekly'
+      : null;
+
+  let dueAt: Date | null = null;
+  const relOffset = extractRelativeOffsetMs(message);
+  if (relOffset !== null) {
+    dueAt = new Date(now.getTime() + relOffset);
+  } else {
+    const isTomorrow = /\btomorrow\b/i.test(lower);
+    const time = extractTimeOfDay(message);
+
+    if (isTomorrow || time) {
+      const candidate = new Date(now.getTime());
+      if (isTomorrow) {
+        candidate.setDate(candidate.getDate() + 1);
+      }
+      if (time) {
+        candidate.setHours(time.hour, time.minute, 0, 0);
+        if (!isTomorrow && candidate.getTime() <= now.getTime()) {
+          candidate.setDate(candidate.getDate() + 1);
+        }
+      } else {
+        candidate.setHours(9, 0, 0, 0);
+      }
+      dueAt = candidate;
+    }
+  }
+
+  if (!dueAt) {
+    // Sensible default: 1 hour from now if user didn't specify a clock time
+    dueAt = new Date(now.getTime() + 60 * 60 * 1000);
+  }
+
+  const cleanedTitle = message
+    .replace(
+      /^(remind\s+me|(?:set|create|add|schedule)\s+(?:a\s+)?(?:reminder|plan|meeting|call|task))\s*/i,
+      ''
+    )
+    .replace(/\b(in\s+\d+\s*(?:min|mins|minute|minutes|hr|hrs|hour|hours|day|days))\b/gi, '')
+    .replace(/\b(tomorrow|today|daily|every\s+day|weekly|every\s+week)\b/gi, '')
+    .replace(/\b(?:at\s+)?\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/gi, '')
+    .replace(/\bat\s+\d{1,2}:\d{2}\b/gi, '')
+    .replace(/^(to|that|about)\s+/i, '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[,\s:-]+|[,\s:-]+$/g, '')
+    .trim();
+
+  return {
+    title: cleanedTitle || message.trim(),
+    dueAt,
+    recurrenceRule,
+  };
+}
+
+function isBriefingQuery(text: string): boolean {
+  const lower = text.toLowerCase();
+  return /(briefing|upcoming|my plans|schedule|agenda|what'?s due|reminders?)/.test(lower);
+}
+
+function isTaskStatusQuery(text: string): boolean {
+  const lower = text.toLowerCase();
+  return /(task status|coding tasks|pull request|open pr|what are my agents doing)/.test(
+    lower
+  );
+}
+
+function findMatchingRepo(message: string, repos: Repo[], explicitRepoId?: string): Repo | null {
+  if (explicitRepoId) {
+    return repos.find((r) => r.id === explicitRepoId) ?? null;
+  }
+
+  const lower = message.toLowerCase();
+  for (const repo of repos) {
+    const shortName = repo.fullName.split('/')[1]?.toLowerCase() ?? '';
+    if (
+      lower.includes(repo.fullName.toLowerCase()) ||
+      (shortName && new RegExp(`\\b${shortName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(lower))
+    ) {
+      return repo;
+    }
+  }
+  return repos.length === 1 ? repos[0] : null;
+}
+
+function looksLikeCodingCommand(message: string, explicitRepoId?: string): boolean {
+  if (explicitRepoId) return true;
+  const lower = message.toLowerCase();
+  return CODING_VERBS.some((verb) => lower.includes(verb));
+}
+
+function formatBriefingReply(context: AssistantLlmContext): string {
+  const activeReminders = context.reminders.filter((r) => r.status !== 'completed');
+  const activeTasks = context.recentTasks.filter(
+    (t) =>
+      t.status === 'queued' ||
+      t.status === 'in_progress' ||
+      t.status === 'awaiting_review'
+  );
+
+  const lines: string[] = ['Here is your current Codie briefing:'];
+  if (activeReminders.length === 0) {
+    lines.push('• Reminders & Plans: No pending reminders scheduled.');
+  } else {
+    lines.push(`• Upcoming Plans & Reminders (${activeReminders.length}):`);
+    for (const r of activeReminders.slice(0, 5)) {
+      const when = new Date(r.dueAt).toLocaleString();
+      lines.push(`  - ${r.title} (${when}${r.recurrenceRule ? `, ${r.recurrenceRule}` : ''})`);
+    }
+  }
+
+  if (activeTasks.length === 0) {
+    lines.push('• Coding Agents: No active or review-pending coding runs.');
+  } else {
+    lines.push(`• Coding Agents (${activeTasks.length} active):`);
+    for (const t of activeTasks.slice(0, 5)) {
+      lines.push(
+        `  - [${t.status}] ${t.repoFullName ?? 'repo'}: ${t.prompt.slice(0, 70)}`
+      );
+    }
+  }
+
+  if (context.memories.length > 0) {
+    lines.push(`• Saved Memories: ${context.memories.length} personal context items active.`);
+  }
+
+  return lines.join('\n');
+}
+
+function buildFallbackChatReply(context: AssistantLlmContext): string {
+  if (isBriefingQuery(context.message) || isTaskStatusQuery(context.message)) {
+    return formatBriefingReply(context);
+  }
+
+  const activeRemindersCount = context.reminders.filter(
+    (r) => r.status !== 'completed'
+  ).length;
+  const activeTasksCount = context.recentTasks.filter(
+    (t) => t.status === 'queued' || t.status === 'in_progress' || t.status === 'awaiting_review'
+  ).length;
+
+  return [
+    `I heard: "${context.message}".`,
+    `Right now you have ${activeRemindersCount} active reminder(s), ${activeTasksCount} active coding task(s), and ${context.memories.length} saved memory item(s).`,
+    'Tip: You can ask me to "Remind me tomorrow at 9am to...", "Remember that I prefer...", or "Fix <issue> in <repo>" to act directly.',
+  ].join('\n\n');
+}
+
+/**
+ * Uses the user's connected Claude or Gemini credentials on the backend when available
+ * to answer conversational queries, returning null cleanly if unavailable offline.
+ */
+export class ProviderBackedAssistantResponder implements AssistantLlmResponder {
+  constructor(
+    private readonly store: DataStore,
+    private readonly encryptionKey: string,
+    private readonly fetchFn: typeof fetch = fetch
+  ) {}
+
+  private buildPrompt(context: AssistantLlmContext): string {
+    return [
+      "You are Codie, a concise, capable personal chief of staff and engineering assistant inspired by Tony Stark's Friday.",
+      'Be practical, direct, and grounded strictly in the user context below.',
+      '',
+      `User memories: ${JSON.stringify(context.memories.slice(0, 10).map((m) => `[${m.category}] ${m.content}`))}`,
+      `Pending reminders: ${JSON.stringify(context.reminders.filter((r) => r.status !== 'completed').slice(0, 8).map((r) => ({ title: r.title, dueAt: r.dueAt, status: r.status })))}`,
+      `Recent coding tasks: ${JSON.stringify(context.recentTasks.slice(0, 5).map((t) => ({ repo: t.repoFullName, status: t.status, prompt: t.prompt.slice(0, 80) })))}`,
+      '',
+      `User message: ${context.message}`,
+    ].join('\n');
+  }
+
+  private async tryClaude(
+    prompt: string,
+    rawSecret: string,
+    modelOverride?: string
+  ): Promise<{ reply?: AssistantLlmReply; errorReason?: string }> {
+    const parsed = parseClaudeCredential(rawSecret);
+    if (parsed.mode === 'claude_cli') {
+      const model = modelOverride || parsed.model || 'sonnet';
+      try {
+        const bin = await resolveClaudeBinary();
+        const { stdout } = await execFileAsync(
+          bin,
+          ['-p', prompt, '--output-format', 'text', '--model', model],
+          { timeout: 25_000 }
+        );
+        if (stdout.trim()) {
+          return {
+            reply: {
+              content: stdout.trim(),
+              provider: 'claude_routine',
+              model,
+            },
+          };
+        }
+      } catch (err) {
+        return {
+          errorReason: err instanceof Error ? err.message : 'Claude CLI execution failed',
+        };
+      }
+      return { errorReason: 'Claude CLI returned an empty response.' };
+    }
+
+    if (parsed.mode === 'managed_agents') {
+      const model = modelOverride || 'claude-sonnet-4-6';
+      try {
+        const resp = await this.fetchFn('https://api.anthropic.com/v1/messages', {
+          method: 'POST',
+          headers: {
+            'x-api-key': parsed.apiKey,
+            'anthropic-version': '2023-06-01',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model,
+            max_tokens: 1024,
+            messages: [{ role: 'user', content: prompt }],
+          }),
+        });
+        if (!resp.ok) {
+          const text = await resp.text();
+          return { errorReason: `Anthropic API error (${resp.status}): ${text.slice(0, 180)}` };
+        }
+        const json = (await resp.json()) as {
+          content?: Array<{ type?: string; text?: string }>;
+        };
+        const replyText = (json.content ?? [])
+          .map((c) => (c.type === 'text' && typeof c.text === 'string' ? c.text.trim() : ''))
+          .filter(Boolean)
+          .join('\n')
+          .trim();
+        if (replyText) {
+          return {
+            reply: {
+              content: replyText,
+              provider: 'claude_routine',
+              model,
+            },
+          };
+        }
+      } catch (err) {
+        return {
+          errorReason: err instanceof Error ? err.message : 'Anthropic API request failed',
+        };
+      }
+    }
+
+    return {
+      errorReason:
+        'Claude Routine webhooks only run repository tasks. Connect Claude Max CLI or an Anthropic API key for chat Q&A.',
+    };
+  }
+
+  private async tryGemini(
+    prompt: string,
+    rawSecret: string,
+    modelOverride?: string
+  ): Promise<{ reply?: AssistantLlmReply; errorReason?: string }> {
+    const config = parseAntigravityConfig(rawSecret);
+    const model = modelOverride || config.model || 'gemini-4-hydrogen-medium';
+    try {
+      const bin = await resolveAgyBinary();
+      const { stdout } = await execFileAsync(
+        bin,
+        ['-p', prompt, '--output-format', 'text', '--mode', 'ask', '--model', model],
+        { timeout: 30_000 }
+      );
+      if (stdout.trim()) {
+        return {
+          reply: {
+            content: stdout.trim(),
+            provider: 'gemini_antigravity',
+            model,
+          },
+        };
+      }
+      return { errorReason: 'Antigravity Gemini CLI returned an empty response.' };
+    } catch (err) {
+      return {
+        errorReason: err instanceof Error ? err.message : 'Gemini CLI execution failed',
+      };
+    }
+  }
+
+  private async tryCopilotChat(
+    prompt: string,
+    pat: string,
+    modelOverride?: string
+  ): Promise<{ reply?: AssistantLlmReply; errorReason?: string }> {
+    const model = modelOverride || 'openai/gpt-4.1';
+    try {
+      const resp = await this.fetchFn(
+        'https://models.github.ai/inference/chat/completions',
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/vnd.github+json',
+            Authorization: `Bearer ${pat}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model,
+            messages: [{ role: 'user', content: prompt }],
+          }),
+        }
+      );
+      if (!resp.ok) {
+        if (resp.status === 401 || resp.status === 403) {
+          return {
+            errorReason:
+              'GitHub Copilot PAT lacks GitHub Models chat permission (models:read). Switch to Gemini/Claude for chat, or add models:read scope.',
+          };
+        }
+        const detail = await resp.text();
+        return {
+          errorReason: `GitHub Models API error (${resp.status}): ${detail.slice(0, 180)}`,
+        };
+      }
+      const data = (await resp.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const content = data.choices?.[0]?.message?.content?.trim();
+      if (content) {
+        return {
+          reply: {
+            content,
+            provider: 'github_copilot',
+            model,
+          },
+        };
+      }
+      return { errorReason: 'GitHub Models API returned an empty response.' };
+    } catch (err) {
+      return {
+        errorReason: err instanceof Error ? err.message : 'GitHub Models request failed',
+      };
+    }
+  }
+
+  async generateReply(context: AssistantLlmContext): Promise<AssistantLlmReply | null> {
+    const prompt = this.buildPrompt(context);
+    const providersToTry: ProviderId[] = context.preferredProvider
+      ? [context.preferredProvider]
+      : ['claude_routine', 'gemini_antigravity', 'github_copilot'];
+
+    for (const providerId of providersToTry) {
+      const encrypted = await this.store.getEncryptedUserCredential(
+        context.userId,
+        providerId
+      );
+      if (!encrypted) {
+        if (context.preferredProvider) {
+          return {
+            content: `${providerId} is not connected yet. Connect it under the Coding tab first, or switch Codie's chat model to Auto / another connected provider.`,
+            provider: 'local',
+          };
+        }
+        continue;
+      }
+
+      const secret = decryptSecret(encrypted, this.encryptionKey);
+      const outcome =
+        providerId === 'claude_routine'
+          ? await this.tryClaude(prompt, secret, context.preferredModel)
+          : providerId === 'gemini_antigravity'
+            ? await this.tryGemini(prompt, secret, context.preferredModel)
+            : await this.tryCopilotChat(prompt, secret, context.preferredModel);
+
+      if (outcome.reply) {
+        return outcome.reply;
+      }
+
+      if (context.preferredProvider && outcome.errorReason) {
+        return {
+          content: `Could not answer using ${providerId}${context.preferredModel ? ` (${context.preferredModel})` : ''}: ${outcome.errorReason}`,
+          provider: 'local',
+        };
+      }
+    }
+
+    return null;
+  }
+}
+
+export class CodieAssistantService {
+  private readonly store: DataStore;
+  private readonly assistantStore: AssistantDataStore;
+  private readonly getProvider: (id: ProviderId) => AgentTaskProvider;
+  private readonly credentialEncryptionKey: string;
+  private readonly rateLimiter?: SlidingWindowRateLimiter;
+  private readonly llmResponder: AssistantLlmResponder;
+
+  constructor(options: CodieAssistantServiceOptions) {
+    this.store = options.store;
+    this.assistantStore = options.assistantStore;
+    this.getProvider = options.getProvider;
+    this.credentialEncryptionKey = options.credentialEncryptionKey;
+    this.rateLimiter = options.rateLimiter;
+    this.llmResponder =
+      options.llmResponder ??
+      new ProviderBackedAssistantResponder(
+        options.store,
+        options.credentialEncryptionKey
+      );
+  }
+
+  private async resolveCodingProviderForUser(
+    userId: string,
+    preferred?: ProviderId
+  ): Promise<{ providerId: ProviderId; token: string } | null> {
+    const order = preferred
+      ? [preferred, ...DEFAULT_PROVIDER_PRIORITY.filter((p) => p !== preferred)]
+      : DEFAULT_PROVIDER_PRIORITY;
+
+    for (const providerId of order) {
+      const encrypted = await this.store.getEncryptedUserCredential(
+        userId,
+        providerId
+      );
+      if (encrypted) {
+        return {
+          providerId,
+          token: decryptSecret(encrypted, this.credentialEncryptionKey),
+        };
+      }
+    }
+    return null;
+  }
+
+  async handleChat(
+    userId: string,
+    input: AssistantChatInput
+  ): Promise<AssistantChatResponse> {
+    const message = input.message.trim();
+
+    // 1. Memory capture intent
+    for (const pattern of MEMORY_PATTERNS) {
+      const match = message.match(pattern);
+      if (match && match[1]?.trim()) {
+        const content = match[1].trim();
+        const category = inferMemoryCategory(content);
+        const userMessage = await this.assistantStore.createAssistantMessage({
+          userId,
+          role: 'user',
+          intent: 'memory',
+          content: message,
+        });
+        const createdMemory = await this.assistantStore.createMemory(userId, {
+          category,
+          content,
+        });
+        const assistantMessage = await this.assistantStore.createAssistantMessage({
+          userId,
+          role: 'assistant',
+          intent: 'memory',
+          content: `Got it — I saved this under ${category} memory: "${createdMemory.content}"`,
+          metadata: { memoryId: createdMemory.id, category },
+        });
+        return { userMessage, assistantMessage, createdMemory };
+      }
+    }
+
+    // 2. Reminder scheduling intent
+    if (REMINDER_PATTERNS.some((pattern) => pattern.test(message))) {
+      const parsed = parseReminderRequest(message);
+      const userMessage = await this.assistantStore.createAssistantMessage({
+        userId,
+        role: 'user',
+        intent: 'reminder',
+        content: message,
+      });
+      const createdReminder = await this.assistantStore.createReminder(userId, {
+        title: parsed.title,
+        dueAt: parsed.dueAt.toISOString(),
+        recurrenceRule: parsed.recurrenceRule,
+        source: 'assistant',
+      });
+      const formattedTime = new Date(createdReminder.dueAt).toLocaleString();
+      const assistantMessage = await this.assistantStore.createAssistantMessage({
+        userId,
+        role: 'assistant',
+        intent: 'reminder',
+        content: `Scheduled reminder: "${createdReminder.title}" for ${formattedTime}${createdReminder.recurrenceRule ? ` (${createdReminder.recurrenceRule})` : ''}.`,
+        metadata: { reminderId: createdReminder.id, dueAt: createdReminder.dueAt },
+      });
+      return { userMessage, assistantMessage, createdReminder };
+    }
+
+    // 3. Coding task delegation intent
+    const repos = await this.store.listConnectedRepos(userId);
+    const targetRepo = findMatchingRepo(message, repos, input.repoId);
+    if (looksLikeCodingCommand(message, input.repoId) && targetRepo) {
+      const resolvedCred = await this.resolveCodingProviderForUser(
+        userId,
+        input.provider
+      );
+      if (resolvedCred) {
+        if (this.rateLimiter) {
+          const limit = this.rateLimiter.consume(userId);
+          if (!limit.allowed) {
+            throw Object.assign(
+              new Error(
+                `Task creation rate limit exceeded. Please retry in ${limit.retryAfterSeconds}s.`
+              ),
+              { statusCode: 429, retryAfterSeconds: limit.retryAfterSeconds }
+            );
+          }
+        }
+
+        const userMessage = await this.assistantStore.createAssistantMessage({
+          userId,
+          role: 'user',
+          intent: 'coding',
+          content: message,
+          metadata: { repoId: targetRepo.id, repoFullName: targetRepo.fullName },
+        });
+
+        const encryptedGithubToken =
+          resolvedCred.providerId === 'github_copilot'
+            ? null
+            : await this.store.getEncryptedGithubToken(userId);
+        const repoAccessToken = encryptedGithubToken
+          ? decryptSecret(encryptedGithubToken, this.credentialEncryptionKey)
+          : undefined;
+
+        const provider = this.getProvider(resolvedCred.providerId);
+        const created = await provider.createTask({
+          userId,
+          repoFullName: targetRepo.fullName,
+          baseBranch: targetRepo.defaultBranch,
+          prompt: message,
+          userCredentials: {
+            provider: resolvedCred.providerId,
+            token: resolvedCred.token,
+          },
+          ...(repoAccessToken ? { repoAccessToken } : {}),
+          ...(input.model ? { model: input.model } : {}),
+        });
+
+        const createdTask = await this.store.createTaskWithEvent({
+          repoId: targetRepo.id,
+          userId,
+          provider: resolvedCred.providerId,
+          providerTaskId: created.providerTaskId,
+          status: 'queued',
+          prompt: message,
+          baseBranch: targetRepo.defaultBranch,
+          ...(input.model ? { model: input.model } : {}),
+          repoFullName: targetRepo.fullName,
+        });
+
+        const assistantMessage = await this.assistantStore.createAssistantMessage({
+          userId,
+          role: 'assistant',
+          intent: 'coding',
+          content: `Launched ${resolvedCred.providerId}${input.model ? ` (${input.model})` : ''} task on ${targetRepo.fullName}. I'll notify you when edits or a PR are ready for review.`,
+          metadata: {
+            taskId: createdTask.id,
+            provider: createdTask.provider,
+            ...(input.model ? { model: input.model } : {}),
+            repoFullName: targetRepo.fullName,
+          },
+        });
+
+        return { userMessage, assistantMessage, createdTask };
+      }
+    }
+
+    // 4. Conversational / briefing / Q&A intent grounded with live user context
+    const [memories, reminders, recentTasks] = await Promise.all([
+      this.assistantStore.listMemoriesForUser(userId),
+      this.assistantStore.listRemindersForUser(userId),
+      this.store.listUserTasks(userId),
+    ]);
+
+    const context: AssistantLlmContext = {
+      userId,
+      message,
+      preferredProvider: input.provider,
+      preferredModel: input.model,
+      memories,
+      reminders,
+      recentTasks,
+      connectedRepos: repos,
+    };
+
+    const userMessage = await this.assistantStore.createAssistantMessage({
+      userId,
+      role: 'user',
+      intent: 'chat',
+      content: message,
+      metadata: {
+        ...(input.provider ? { requestedProvider: input.provider } : {}),
+        ...(input.model ? { requestedModel: input.model } : {}),
+      },
+    });
+
+    let resolvedReply: AssistantLlmReply | null = null;
+    if (!isBriefingQuery(message) && !isTaskStatusQuery(message)) {
+      const rawReply = await this.llmResponder.generateReply(context);
+      if (typeof rawReply === 'string') {
+        resolvedReply = {
+          content: rawReply,
+          provider: input.provider ?? 'local',
+          ...(input.model ? { model: input.model } : {}),
+        };
+      } else {
+        resolvedReply = rawReply;
+      }
+    }
+
+    const finalReply = resolvedReply ?? {
+      content: buildFallbackChatReply(context),
+      provider: 'local' as const,
+    };
+
+    const assistantMessage = await this.assistantStore.createAssistantMessage({
+      userId,
+      role: 'assistant',
+      intent: 'chat',
+      content: finalReply.content,
+      metadata: {
+        provider: finalReply.provider,
+        ...(finalReply.model ? { model: finalReply.model } : {}),
+      },
+    });
+
+    return { userMessage, assistantMessage };
+  }
+}

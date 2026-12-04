@@ -4,7 +4,12 @@ import { constants as fsConstants } from 'node:fs';
 import { access, mkdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { TaskActivityEvent, TaskStatus } from '@walkie-codie/shared-types';
+import type {
+  CliRunRecord,
+  ProviderId,
+  TaskActivityEvent,
+  TaskStatus,
+} from '@walkie-codie/shared-types';
 import type { TaskStatusResult } from './provider.interface.js';
 
 export interface CommandRunResult {
@@ -30,8 +35,16 @@ export interface CommandRunner {
   ): SpawnedCommandHandle;
 }
 
+export interface CliRunStore {
+  saveRun(record: CliRunRecord): Promise<void>;
+  getRun(runId: string): Promise<CliRunRecord | null>;
+  markInterruptedRunsFailed?(provider: ProviderId, message: string): Promise<number>;
+}
+
 export interface LocalCliRunContext {
   id: string;
+  userId?: string | null;
+  provider: ProviderId;
   repoFullName: string;
   baseBranch: string;
   branchName: string;
@@ -44,9 +57,13 @@ export interface LocalCliRunContext {
   activityLog: TaskActivityEvent[];
   activeHandle?: SpawnedCommandHandle;
   cancelled: boolean;
+  hydratedFromStore?: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface LocalCliTurnAdapter {
+  providerId: ProviderId;
   label: string;
   idPrefix: string;
   gitAuthorName: string;
@@ -202,20 +219,125 @@ export class LocalGitCliOrchestrator {
   private readonly fetchFn: typeof fetch;
   private readonly runner: CommandRunner;
   private readonly adapter: LocalCliTurnAdapter;
+  private readonly cliRunStore?: CliRunStore;
   private readonly runs = new Map<string, LocalCliRunContext>();
+  private readonly persistQueue = new Map<string, Promise<void>>();
 
   constructor(options: {
     workspaceBaseDir: string;
     apiBaseUrl?: string;
     fetchFn?: typeof fetch;
     runner?: CommandRunner;
+    cliRunStore?: CliRunStore;
     adapter: LocalCliTurnAdapter;
   }) {
     this.workspaceBaseDir = options.workspaceBaseDir;
     this.apiBaseUrl = (options.apiBaseUrl ?? DEFAULT_GITHUB_API_BASE_URL).replace(/\/+$/, '');
     this.fetchFn = options.fetchFn ?? fetch;
     this.runner = options.runner ?? defaultCommandRunner();
+    this.cliRunStore = options.cliRunStore;
     this.adapter = options.adapter;
+  }
+
+  private toRecord(run: LocalCliRunContext): CliRunRecord {
+    return {
+      id: run.id,
+      userId: run.userId ?? null,
+      provider: run.provider,
+      repoFullName: run.repoFullName,
+      baseBranch: run.baseBranch,
+      branchName: run.branchName,
+      repoDir: run.repoDir,
+      sessionId: run.sessionId ?? null,
+      model: run.model ?? null,
+      status: run.status,
+      prUrl: run.prUrl ?? null,
+      activityLog: [...run.activityLog],
+      createdAt: run.createdAt,
+      updatedAt: run.updatedAt,
+    };
+  }
+
+  private schedulePersist(run: LocalCliRunContext): Promise<void> {
+    if (!this.cliRunStore) {
+      return Promise.resolve();
+    }
+
+    run.updatedAt = new Date().toISOString();
+    const snapshot = this.toRecord(run);
+    const store = this.cliRunStore;
+    const prev = this.persistQueue.get(run.id) ?? Promise.resolve();
+    const next = prev
+      .catch(() => {})
+      .then(() => store.saveRun(snapshot))
+      .catch((err) => {
+        console.warn(`[LocalGitCliOrchestrator] Failed to persist run ${run.id}:`, err);
+      });
+    this.persistQueue.set(run.id, next);
+    return next;
+  }
+
+  private async getOrHydrateRun(
+    providerTaskId: string
+  ): Promise<LocalCliRunContext | null> {
+    const existing = this.runs.get(providerTaskId);
+    if (existing) {
+      return existing;
+    }
+    if (!this.cliRunStore) {
+      return null;
+    }
+
+    const stored = await this.cliRunStore.getRun(providerTaskId);
+    if (!stored) {
+      return null;
+    }
+
+    const now = new Date().toISOString();
+    const hydrated: LocalCliRunContext = {
+      id: stored.id,
+      userId: stored.userId ?? null,
+      provider: stored.provider,
+      repoFullName: stored.repoFullName,
+      baseBranch: stored.baseBranch,
+      branchName: stored.branchName,
+      repoDir: stored.repoDir,
+      model: stored.model ?? undefined,
+      status: stored.status,
+      sessionId: stored.sessionId ?? undefined,
+      prUrl: stored.prUrl ?? undefined,
+      activityLog: [...(stored.activityLog ?? [])],
+      cancelled: stored.status === 'cancelled',
+      hydratedFromStore: true,
+      createdAt: stored.createdAt ?? now,
+      updatedAt: stored.updatedAt ?? now,
+    };
+
+    if (hydrated.status === 'queued' || hydrated.status === 'in_progress') {
+      hydrated.status = 'failed';
+      hydrated.activityLog.push({
+        id: `${hydrated.id}:reconcile:${Date.now()}`,
+        type: 'error',
+        message: `${this.adapter.label} worker was interrupted by a backend restart. You can retry the task or send a follow-up if the workspace exists.`,
+        timestamp: now,
+      });
+      this.runs.set(hydrated.id, hydrated);
+      await this.schedulePersist(hydrated);
+      return hydrated;
+    }
+
+    this.runs.set(hydrated.id, hydrated);
+    return hydrated;
+  }
+
+  async reconcileInterruptedRuns(): Promise<number> {
+    if (!this.cliRunStore?.markInterruptedRunsFailed) {
+      return 0;
+    }
+    return this.cliRunStore.markInterruptedRunsFailed(
+      this.adapter.providerId,
+      `${this.adapter.label} worker was interrupted by a backend restart. You can retry or send a follow-up.`
+    );
   }
 
   private pushActivity(
@@ -231,6 +353,7 @@ export class LocalGitCliOrchestrator {
       timestamp: new Date().toISOString(),
       ...(data ? { data } : {}),
     });
+    void this.schedulePersist(run);
   }
 
   private async runChecked(
@@ -461,11 +584,13 @@ export class LocalGitCliOrchestrator {
         `${this.adapter.label} finished edits (${run.status})`,
         run.prUrl ? { prUrl: run.prUrl } : undefined
       );
+      await this.schedulePersist(run);
     } catch (err) {
       if (run.cancelled) return;
       run.status = 'failed';
       const msg = err instanceof Error ? err.message : String(err);
       this.pushActivity(run, 'error', msg);
+      await this.schedulePersist(run);
     }
   }
 
@@ -498,15 +623,18 @@ export class LocalGitCliOrchestrator {
         'status_change',
         `${this.adapter.label} follow-up finished (${run.status})`
       );
+      await this.schedulePersist(run);
     } catch (err) {
       if (run.cancelled) return;
       run.status = 'failed';
       const msg = err instanceof Error ? err.message : String(err);
       this.pushActivity(run, 'error', msg);
+      await this.schedulePersist(run);
     }
   }
 
   async startTask(params: {
+    userId?: string;
     repoFullName: string;
     baseBranch: string;
     prompt: string;
@@ -515,8 +643,11 @@ export class LocalGitCliOrchestrator {
   }): Promise<{ providerTaskId: string }> {
     parseRepoFullName(params.repoFullName);
     const runId = `${this.adapter.idPrefix}${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    const now = new Date().toISOString();
     const run: LocalCliRunContext = {
       id: runId,
+      userId: params.userId ?? null,
+      provider: this.adapter.providerId,
       repoFullName: params.repoFullName,
       baseBranch: params.baseBranch,
       branchName: `walkiecodie/${runId}`,
@@ -526,15 +657,18 @@ export class LocalGitCliOrchestrator {
       status: 'queued',
       activityLog: [],
       cancelled: false,
+      createdAt: now,
+      updatedAt: now,
     };
     this.runs.set(runId, run);
+    await this.schedulePersist(run);
 
     void this.executeInitialRun(run, params.prompt);
     return { providerTaskId: runId };
   }
 
-  getStatus(providerTaskId: string): TaskStatusResult {
-    const run = this.runs.get(providerTaskId);
+  async getStatus(providerTaskId: string): Promise<TaskStatusResult> {
+    const run = await this.getOrHydrateRun(providerTaskId);
     if (!run) {
       return {
         status: 'failed',
@@ -542,7 +676,7 @@ export class LocalGitCliOrchestrator {
           {
             id: `${providerTaskId}:missing:${Date.now()}`,
             type: 'error',
-            message: `${this.adapter.label} worker session no longer exists in backend memory (backend may have restarted).`,
+            message: `${this.adapter.label} worker session could not be found (workspace/run record missing).`,
             timestamp: new Date().toISOString(),
           },
         ],
@@ -556,11 +690,15 @@ export class LocalGitCliOrchestrator {
     };
   }
 
-  sendFollowup(providerTaskId: string, prompt: string): void {
-    const run = this.runs.get(providerTaskId);
+  async sendFollowup(
+    providerTaskId: string,
+    prompt: string,
+    repoAccessToken?: string
+  ): Promise<void> {
+    const run = await this.getOrHydrateRun(providerTaskId);
     if (!run) {
       throw new Error(
-        `Cannot send follow-up: ${this.adapter.label} workspace is not active in memory.`
+        `Cannot send follow-up: ${this.adapter.label} run record was not found.`
       );
     }
     if (run.status === 'in_progress' || run.status === 'queued') {
@@ -569,12 +707,26 @@ export class LocalGitCliOrchestrator {
       );
     }
 
+    if (run.hydratedFromStore) {
+      try {
+        await access(run.repoDir, fsConstants.F_OK);
+      } catch {
+        throw new Error(
+          `Cannot send follow-up: local ${this.adapter.label} workspace (${run.repoDir}) is no longer on disk. Retry the task to create a fresh workspace.`
+        );
+      }
+    }
+
+    if (repoAccessToken) {
+      run.repoAccessToken = repoAccessToken;
+    }
+
     run.cancelled = false;
     void this.executeFollowupTurn(run, prompt);
   }
 
-  cancel(providerTaskId: string): void {
-    const run = this.runs.get(providerTaskId);
+  async cancel(providerTaskId: string): Promise<void> {
+    const run = await this.getOrHydrateRun(providerTaskId);
     if (!run) {
       return;
     }
@@ -582,5 +734,6 @@ export class LocalGitCliOrchestrator {
     run.activeHandle?.cancel();
     run.status = 'cancelled';
     this.pushActivity(run, 'status_change', `${this.adapter.label} task cancelled by user.`);
+    await this.schedulePersist(run);
   }
 }

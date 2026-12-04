@@ -81,6 +81,10 @@ export const usersRelations = relations(users, ({ many }) => ({
   repos: many(repos),
   tasks: many(tasks),
   deviceTokens: many(devicePushTokens),
+  cliRuns: many(cliRuns),
+  assistantMessages: many(assistantMessages),
+  reminders: many(reminders),
+  memories: many(memories),
 }));
 
 export const userCredentialsRelations = relations(userCredentials, ({ one }) => ({
@@ -124,6 +128,93 @@ export const devicePushTokensRelations = relations(devicePushTokens, ({ one }) =
   }),
 }));
 
+// Persisted local CLI runs (`agy`, `claude`) so runs & workspaces survive backend restarts
+export const cliRuns = pgTable('cli_runs', {
+  id: text('id').primaryKey(),
+  userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+  provider: text('provider').notNull(), // 'claude_routine' | 'gemini_antigravity'
+  repoFullName: text('repo_full_name').notNull(),
+  baseBranch: text('base_branch').notNull(),
+  branchName: text('branch_name').notNull(),
+  repoDir: text('repo_dir').notNull(),
+  sessionId: text('session_id'),
+  model: text('model'),
+  status: text('status').notNull(),
+  prUrl: text('pr_url'),
+  activityLog: jsonb('activity_log').$type<unknown[]>().default([]).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+// Codie conversational chat history & tool call metadata
+export const assistantMessages = pgTable('assistant_messages', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  role: text('role').notNull(), // 'user' | 'assistant' | 'system'
+  intent: text('intent').notNull(), // 'chat' | 'coding' | 'reminder' | 'memory' | 'artifact' | 'inbox'
+  content: text('content').notNull(),
+  metadata: jsonb('metadata').$type<Record<string, unknown>>().default({}).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+// Personal plans, deadlines & proactive briefings
+export const reminders = pgTable('reminders', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  title: text('title').notNull(),
+  notes: text('notes'),
+  dueAt: timestamp('due_at', { withTimezone: true }).notNull(),
+  recurrenceRule: text('recurrence_rule'),
+  status: text('status').notNull().default('pending'), // 'pending' | 'notified' | 'completed' | 'snoozed'
+  source: text('source').notNull().default('manual'), // 'manual' | 'assistant' | 'calendar' | 'email' | 'whatsapp'
+  notifiedAt: timestamp('notified_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+// Long-term personal preferences, facts & project context
+export const memories = pgTable('memories', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  category: text('category').notNull().default('preference'), // 'preference' | 'plan' | 'contact' | 'project'
+  content: text('content').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const cliRunsRelations = relations(cliRuns, ({ one }) => ({
+  user: one(users, {
+    fields: [cliRuns.userId],
+    references: [users.id],
+  }),
+}));
+
+export const assistantMessagesRelations = relations(assistantMessages, ({ one }) => ({
+  user: one(users, {
+    fields: [assistantMessages.userId],
+    references: [users.id],
+  }),
+}));
+
+export const remindersRelations = relations(reminders, ({ one }) => ({
+  user: one(users, {
+    fields: [reminders.userId],
+    references: [users.id],
+  }),
+}));
+
+export const memoriesRelations = relations(memories, ({ one }) => ({
+  user: one(users, {
+    fields: [memories.userId],
+    references: [users.id],
+  }),
+}));
+
 export type UserRow = typeof users.$inferSelect;
 export type NewUserRow = typeof users.$inferInsert;
 export type UserCredentialRow = typeof userCredentials.$inferSelect;
@@ -136,3 +227,11 @@ export type TaskEventRow = typeof taskEvents.$inferSelect;
 export type NewTaskEventRow = typeof taskEvents.$inferInsert;
 export type DevicePushTokenRow = typeof devicePushTokens.$inferSelect;
 export type NewDevicePushTokenRow = typeof devicePushTokens.$inferInsert;
+export type CliRunRow = typeof cliRuns.$inferSelect;
+export type NewCliRunRow = typeof cliRuns.$inferInsert;
+export type AssistantMessageRow = typeof assistantMessages.$inferSelect;
+export type NewAssistantMessageRow = typeof assistantMessages.$inferInsert;
+export type ReminderRow = typeof reminders.$inferSelect;
+export type NewReminderRow = typeof reminders.$inferInsert;
+export type MemoryRow = typeof memories.$inferSelect;
+export type NewMemoryRow = typeof memories.$inferInsert;

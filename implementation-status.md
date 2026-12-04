@@ -20,9 +20,9 @@ Last Updated: 2026-12-03
 | **Phase 7** | **Push notifications (FCM / APNs) & usage dashboard** | **COMPLETED** | **2026-12-02** |
 | **Phase 8** | **Claude (API/Routines/CLI) & Gemini Antigravity integrations** | **COMPLETED** | **2026-12-03** |
 | **Phase 9** | **Hardening, error states, retry logic, & polish** | **COMPLETED** | **2026-12-03** |
-| Phase 10 | Local CLI run persistence (`cli_runs` DB recovery) | **IN PROGRESS** | Pending |
-| Phase 11 | Codie assistant brain, memory, proactive briefings & reminders | **IN PROGRESS** | Pending |
-| Phase 12 | Documentation & Mermaid/SVG diagram generation + repo export | PENDING | Pending |
+| **Phase 10** | **Local CLI run persistence (`cli_runs` DB recovery)** | **COMPLETED** | **2026-12-03** |
+| **Phase 11** | **Codie assistant brain, memory, proactive briefings & reminders** | **COMPLETED** | **2026-12-03** |
+| Phase 12 | Documentation & Mermaid/SVG diagram generation + repo export | **NEXT UP** | Pending |
 | Phase 13 | Email inbox triage (`imapflow`/Gmail) & Google Calendar sync | PENDING | Pending |
 | Phase 14 | WhatsApp catch-up & busy digest (Android notification listener / bridge) | PENDING | Pending |
 | Phase 15 | TierHive VPS deployment (`wss://`/PM2/Caddy) & signed release APK | POSTPONED / LATER | Pending |
@@ -254,10 +254,33 @@ flutter run
 
 ---
 
-## 13. Upcoming: Codie Personal Assistant Expansion (Phases 10–15)
+## 13. Phase 10 Deliverables & Verification Checklist
 
-- **Phase 10 — Local CLI Run Persistence (`cli_runs`)**: Persist `LocalGitCliOrchestrator` runs (`cli_runs` table) in Postgres so `agy` and `claude` runs survive local backend restarts cleanly, reconcile interrupted runs on startup, and allow follow-ups across restarts.
-- **Phase 11 — Codie Assistant Brain, Memory & Reminders**: Rebrand UI shell to **Codie**, add conversational intent router (`assistant_messages`, `reminders`, `memories`), proactive FCM plan reminders & briefings, and optional voice STT/TTS.
+- [x] **Schema & Provider Persistence (`@walkie-codie/db`, `@walkie-codie/shared-types`, `@walkie-codie/providers`)**:
+  - Added `cli_runs` table (`packages/db/src/schema.ts`) and `CliRunRecord` schema (`packages/shared-types/src/codie.ts`).
+  - Added `CliRunStore`, `hydrateFromStore`, serialized persistence writes, and `reconcileInterruptedRuns()` to `LocalGitCliOrchestrator` (`packages/providers/src/local-git-cli.runner.ts`), `ClaudeRoutineProvider`, and `GeminiAntigravityProvider` — ensuring GitHub tokens are never persisted to `cli_runs`.
+  - Implemented `CliRunStore` in `DrizzleDataStore` (`apps/backend/src/services/data-store.ts`), wired `createProviderResolver({ cliRunStore })` + startup reconciliation in `apps/backend/src/app.ts`, and passed `repoAccessToken` on follow-ups in `apps/backend/src/routes/tasks.routes.ts`.
+- [x] **Verification**: `phase10.test.ts` passed (persisted state without secret leakage, restart status recovery, post-restart follow-ups, interrupted run reconciliation).
+
+---
+
+## 14. Phase 11 Deliverables & Verification Checklist
+
+- [x] **Assistant Brain, Memory & Reminder Backend (`@walkie-codie/db`, `@walkie-codie/shared-types`, `apps/backend`)**:
+  - Added `assistant_messages`, `reminders`, and `memories` tables (`packages/db/src/schema.ts`) plus Zod DTOs (`packages/shared-types/src/codie.ts`).
+  - Built `CodieAssistantService` (`apps/backend/src/services/codie-assistant.service.ts`) routing natural prompts across memory capture, reminder scheduling, GitHub coding task delegation, briefings, and connected Claude/Gemini CLI conversational replies.
+  - Built `ReminderScheduler` (`apps/backend/src/services/reminder-scheduler.service.ts`) + `PushNotificationService.notifyReminderDue` (`apps/backend/src/services/push.service.ts`) supporting recurring (`daily`/`weekly`) schedules and snoozes.
+  - Added `ProviderBackedAssistantResponder` supporting explicit provider/model routing across Gemini (`agy`), Claude (`claude` CLI & `/v1/messages`), and GitHub Copilot (`models.github.ai`), plus unauthenticated public PR diff fallback (`github-oauth.service.ts`).
+  - Registered `/assistant/messages`, `/assistant/chat`, `/reminders`, and `/memories` Fastify endpoints (`assistant.routes.ts`, `reminders.routes.ts`, `memories.routes.ts`).
+- [x] **Codie Mobile UI Shell (`apps/mobile`)**:
+  - Rebranded top-level navigation to **Codie** (`CodieHomeShell`, `CodieChatTab`, `RemindersTab`, `MemoriesScreen`, plus `DashboardBody` under the **Coding** tab), updated `ApiClient`, and added `codie_provider.dart`.
+  - Added per-task Coding model picker (`prompt_input.dart`), Codie Chat AI service/model selector & reply badges (`codie_chat_tab.dart`, `provider_models.dart`), and readable `formatApiError` formatting (`app_messenger.dart`).
+- [x] **Verification**: `health.test.ts` and `phase1.test.ts`–`phase11.test.ts` (12/12) passed; `dart analyze` (0 issues) and `flutter test` (14/14) passed.
+
+---
+
+## 15. Upcoming: Codie Personal Assistant Expansion (Phases 12–15)
+
 - **Phase 12 — Docs & Diagrams (`artifacts`)**: Generate Markdown docs and Mermaid/SVG architecture diagrams viewable in Flutter with optional one-tap export/commit to connected GitHub repos.
 - **Phase 13 — Email & Calendar Connectors**: Summarize unread inbox mail (`imapflow` + App Password or Gmail OAuth) and sync Google Calendar schedules; draft replies with mandatory human tap-to-confirm gating.
 - **Phase 14 — WhatsApp Catch-up & Busy Digest**: Capture incoming WhatsApp notifications safely on Android via `NotificationListenerService` (`POST /inbox/ingest/notification`, zero WhatsApp ToS/ban risk) or optional isolated `Baileys` VPS bridge with prompt-injection isolation and manual send approval.

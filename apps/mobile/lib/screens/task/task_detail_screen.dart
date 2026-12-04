@@ -582,7 +582,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                 const SizedBox(width: 10),
                                 Expanded(
                                   child: Text(
-                                    'Unable to load PR diff: $err',
+                                    'Unable to load PR diff: ${formatApiError(err)}',
                                     style: const TextStyle(fontSize: 13),
                                   ),
                                 ),

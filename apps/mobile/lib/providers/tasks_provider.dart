@@ -72,6 +72,7 @@ class CreateTaskNotifier extends Notifier<CreateTaskState> {
     required String prompt,
     String provider = 'github_copilot',
     String? baseBranch,
+    String? model,
   }) async {
     state = const CreateTaskState(isSubmitting: true);
     try {
@@ -81,6 +82,7 @@ class CreateTaskNotifier extends Notifier<CreateTaskState> {
         prompt: prompt.trim(),
         provider: provider,
         baseBranch: baseBranch,
+        model: model,
       );
       ref.invalidate(tasksProvider);
       state = const CreateTaskState(isSubmitting: false);

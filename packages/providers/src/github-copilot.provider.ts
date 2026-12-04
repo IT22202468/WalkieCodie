@@ -142,6 +142,7 @@ export class GithubCopilotProvider implements AgentTaskProvider {
         prompt: input.prompt,
         base_ref: input.baseBranch,
         create_pull_request: true,
+        ...(input.model?.trim() ? { model: input.model.trim() } : {}),
       }),
     });
 
