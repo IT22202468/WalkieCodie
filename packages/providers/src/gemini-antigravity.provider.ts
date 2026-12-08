@@ -1,12 +1,19 @@
 import os from 'node:os';
 import path from 'node:path';
-import type { ProviderCredentials } from '@walkie-codie/shared-types';
+import type {
+  GeminiQuotaStatus,
+  ProviderCredentials,
+  QuotaBucket,
+} from '@walkie-codie/shared-types';
 import {
   LocalGitCliOrchestrator,
+  defaultCommandRunner,
   parseRepoFullName,
   resolveCliBinary,
+  type CliRunStore,
   type CommandRunner,
 } from './local-git-cli.runner.js';
+import type { GitWorkspaceManager } from './git-workspace.manager.js';
 import type {
   AgentTaskProvider,
   CreateTaskInput,
@@ -25,6 +32,8 @@ export interface GeminiAntigravityProviderOptions {
   apiBaseUrl?: string;
   fetchFn?: typeof fetch;
   runner?: CommandRunner;
+  cliRunStore?: CliRunStore;
+  workspaceManager?: GitWorkspaceManager;
 }
 
 export interface ParsedAntigravityConfig {
@@ -32,17 +41,117 @@ export interface ParsedAntigravityConfig {
   remoteAgent?: boolean;
 }
 
+interface AgyUsageJson {
+  input_tokens?: number;
+  output_tokens?: number;
+  thinking_tokens?: number;
+  cache_read_tokens?: number;
+  total_tokens?: number;
+}
+
 interface AgyStreamJsonEvent {
   event?: string;
   conversation_id?: string;
+  usage?: AgyUsageJson;
   result?: {
     conversation_id?: string;
     status?: string;
     response?: string;
+    usage?: AgyUsageJson;
   };
 }
 
+interface AgyUsageCommandOutput {
+  command?: {
+    data?: {
+      description?: string;
+      groups?: Array<{
+        name?: string;
+        description?: string;
+        buckets?: Array<{
+          id?: string;
+          name?: string;
+          description?: string;
+          window?: string;
+          remaining_fraction?: number;
+          reset_time?: string;
+        }>;
+      }>;
+    };
+  };
+}
+
+let cachedGeminiQuota: { data: GeminiQuotaStatus; expiresAt: number } | null = null;
+const QUOTA_CACHE_TTL_MS = 60_000;
+
+/**
+ * Fetches live Gemini Antigravity account quota buckets via `agy usage --json`.
+ */
+export async function getGeminiAgyQuotaStatus(options: {
+  agyBin?: string;
+  runner?: CommandRunner;
+  bypassCache?: boolean;
+} = {}): Promise<GeminiQuotaStatus> {
+  if (!options.runner && !options.bypassCache && cachedGeminiQuota && Date.now() < cachedGeminiQuota.expiresAt) {
+    return cachedGeminiQuota.data;
+  }
+
+  try {
+    const bin = await resolveAgyBinary(options.agyBin);
+    const runner = options.runner ?? defaultCommandRunner();
+    const handle = runner.run(bin, ['usage', '--json'], {});
+    const timer = setTimeout(() => handle.cancel(), 20_000);
+    const res = await handle.result.finally(() => clearTimeout(timer));
+
+    if (res.exitCode !== 0 || !res.stdout.trim()) {
+      return {
+        available: false,
+        buckets: [],
+        reason: (res.stderr || `agy usage exited with ${res.exitCode}`).trim(),
+      };
+    }
+
+    const parsed = JSON.parse(res.stdout.trim()) as AgyUsageCommandOutput;
+    const data = parsed.command?.data;
+    const primaryGroup = data?.groups?.[0];
+    const buckets: QuotaBucket[] = (primaryGroup?.buckets ?? []).map((b, idx) => {
+      const frac =
+        typeof b.remaining_fraction === 'number'
+          ? Math.max(0, Math.min(1, b.remaining_fraction))
+          : 0;
+      return {
+        id: b.id ?? `bucket-${idx}`,
+        name: b.name ?? b.window ?? 'Quota',
+        window: b.window ?? 'unknown',
+        remainingPercent: Math.round(frac * 1000) / 10,
+        resetAt: b.reset_time ?? null,
+        description: b.description ?? null,
+      };
+    });
+
+    const result: GeminiQuotaStatus = {
+      available: true,
+      planLabel: primaryGroup?.name ?? 'Gemini Models',
+      description: primaryGroup?.description ?? data?.description,
+      buckets,
+    };
+
+    if (!options.runner) {
+      cachedGeminiQuota = { data: result, expiresAt: Date.now() + QUOTA_CACHE_TTL_MS };
+    }
+    return result;
+  } catch (err) {
+    return {
+      available: false,
+      buckets: [],
+      reason: err instanceof Error ? err.message : 'Unable to query agy usage',
+    };
+  }
+}
+
 const DEFAULT_AGY_MODEL = 'gemini-4-hydrogen-medium';
+const DEFAULT_AGY_LIGHT_MODEL = 'gemini-4-hydrogen-low';
+const DEFAULT_AGY_HIGH_MODEL = 'gemini-4-hydrogen-high';
 const ALLOWED_MODEL_REGEX = /^[a-z0-9][a-z0-9._-]{1,64}$/i;
 
 /**
@@ -105,7 +214,10 @@ export class GeminiAntigravityProvider implements AgentTaskProvider {
       apiBaseUrl: options.apiBaseUrl,
       fetchFn: options.fetchFn,
       runner: options.runner,
+      cliRunStore: options.cliRunStore,
+      workspaceManager: options.workspaceManager,
       adapter: {
+        providerId: 'gemini_antigravity',
         label: 'Antigravity CLI',
         idPrefix: 'agy_',
         gitAuthorName: 'WalkieCodie (Antigravity)',
@@ -114,17 +226,19 @@ export class GeminiAntigravityProvider implements AgentTaskProvider {
           'Generated via **WalkieCodie** using **Google Antigravity (Google AI Pro)**.',
         resolveBinary: () =>
           explicitAgyBin ? Promise.resolve(explicitAgyBin) : resolveAgyBinary(),
-        buildArgs: ({ prompt, model, sessionId }) => [
+        buildArgs: ({ prompt, model, mode, effort, sessionId }) => [
           '-p',
           prompt,
           '--output-format',
           'stream-json',
           '--mode',
-          'auto',
-          '--dangerously-skip-permissions',
+          mode === 'ask' ? 'plan' : 'auto',
+          ...(mode === 'ask' ? [] : ['--dangerously-skip-permissions']),
           '--disable-slash-commands',
+          '--effort',
+          mode === 'ask' && effort === 'high' ? 'medium' : effort,
           ...(model ? ['--model', model] : []),
-          ...(sessionId ? ['--conversation', sessionId] : []),
+          ...(sessionId && mode !== 'ask' ? ['--conversation', sessionId] : []),
         ],
         parseOutputLine: (line, state) => {
           try {
@@ -139,6 +253,24 @@ export class GeminiAntigravityProvider implements AgentTaskProvider {
               if (typeof parsed.result.response === 'string') {
                 state.finalResponse = parsed.result.response.trim();
               }
+              const rawUsage = parsed.result.usage ?? parsed.usage;
+              if (rawUsage) {
+                const inputTokens = rawUsage.input_tokens ?? 0;
+                const outputTokens = rawUsage.output_tokens ?? 0;
+                const thinkingTokens = rawUsage.thinking_tokens ?? 0;
+                const cacheReadTokens = rawUsage.cache_read_tokens ?? 0;
+                const totalTokens =
+                  rawUsage.total_tokens ??
+                  inputTokens + outputTokens + thinkingTokens + cacheReadTokens;
+                state.tokenUsage = {
+                  inputTokens,
+                  outputTokens,
+                  thinkingTokens,
+                  cacheReadTokens,
+                  totalTokens,
+                  costUsd: 0,
+                };
+              }
             }
           } catch {
             // ignore non-JSON diagnostic lines
@@ -151,13 +283,29 @@ export class GeminiAntigravityProvider implements AgentTaskProvider {
   async createTask(input: CreateTaskInput): Promise<{ providerTaskId: string }> {
     parseRepoFullName(input.repoFullName);
     const config = parseAntigravityConfig(input.userCredentials.token);
+    const mode = input.mode ?? 'edit';
+    const effort = input.effort ?? (mode === 'ask' ? 'low' : 'medium');
+    const resolvedModel =
+      input.model?.trim() ||
+      (mode === 'ask' || effort === 'low'
+        ? DEFAULT_AGY_LIGHT_MODEL
+        : effort === 'high'
+          ? DEFAULT_AGY_HIGH_MODEL
+          : config.model);
     return this.orchestrator.startTask({
+      userId: input.userId,
       repoFullName: input.repoFullName,
       baseBranch: input.baseBranch,
       prompt: input.prompt,
       repoAccessToken: input.repoAccessToken,
-      model: config.model,
+      model: resolvedModel,
+      mode,
+      effort,
     });
+  }
+
+  async reconcileInterruptedRuns(): Promise<number> {
+    return this.orchestrator.reconcileInterruptedRuns();
   }
 
   async getTaskStatus(
@@ -170,15 +318,16 @@ export class GeminiAntigravityProvider implements AgentTaskProvider {
   async sendFollowup(
     providerTaskId: string,
     prompt: string,
-    _creds: ProviderCredentials
+    _creds: ProviderCredentials,
+    repoAccessToken?: string
   ): Promise<void> {
-    this.orchestrator.sendFollowup(providerTaskId, prompt);
+    await this.orchestrator.sendFollowup(providerTaskId, prompt, repoAccessToken);
   }
 
   async cancelTask(
     providerTaskId: string,
     _creds: ProviderCredentials
   ): Promise<void> {
-    this.orchestrator.cancel(providerTaskId);
+    await this.orchestrator.cancel(providerTaskId);
   }
 }

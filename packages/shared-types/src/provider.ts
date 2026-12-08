@@ -21,3 +21,13 @@ export const TaskActivityEventSchema = z.object({
   data: z.record(z.unknown()).optional(),
 });
 export type TaskActivityEvent = z.infer<typeof TaskActivityEventSchema>;
+
+export const TaskTokenUsageSchema = z.object({
+  inputTokens: z.number().int().nonnegative().default(0),
+  outputTokens: z.number().int().nonnegative().default(0),
+  cacheReadTokens: z.number().int().nonnegative().default(0),
+  thinkingTokens: z.number().int().nonnegative().default(0),
+  totalTokens: z.number().int().nonnegative().default(0),
+  costUsd: z.number().nonnegative().default(0),
+});
+export type TaskTokenUsage = z.infer<typeof TaskTokenUsageSchema>;

@@ -9,7 +9,7 @@
     "build": "tsc",
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
-    "test": "NODE_ENV=test tsx src/test/health.test.ts && NODE_ENV=test tsx src/test/phase1.test.ts && NODE_ENV=test tsx src/test/phase2.test.ts && NODE_ENV=test tsx src/test/phase3.test.ts && NODE_ENV=test tsx src/test/phase4.test.ts && NODE_ENV=test tsx src/test/phase5.test.ts && NODE_ENV=test tsx src/test/phase6.test.ts && NODE_ENV=test tsx src/test/phase7.test.ts && NODE_ENV=test tsx src/test/phase8.test.ts && NODE_ENV=test tsx src/test/phase9.test.ts",
+    "test": "NODE_ENV=test tsx src/test/health.test.ts && NODE_ENV=test tsx src/test/phase1.test.ts && NODE_ENV=test tsx src/test/phase2.test.ts && NODE_ENV=test tsx src/test/phase3.test.ts && NODE_ENV=test tsx src/test/phase4.test.ts && NODE_ENV=test tsx src/test/phase5.test.ts && NODE_ENV=test tsx src/test/phase6.test.ts && NODE_ENV=test tsx src/test/phase7.test.ts && NODE_ENV=test tsx src/test/phase8.test.ts && NODE_ENV=test tsx src/test/phase9.test.ts && NODE_ENV=test tsx src/test/phase10_efficiency.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -1,6 +1,10 @@
 import { Octokit } from '@octokit/rest';
 import type {
+  CheckRunItem,
   CopilotPremiumUsage,
+  DeploymentItem,
+  DeploymentState,
+  DeploymentViewResponse,
   GitHubBranch,
   GitHubRepoSummary,
   MergeMethod,
@@ -58,6 +62,13 @@ export interface GitHubService {
     accessToken: string,
     username: string
   ): Promise<CopilotPremiumUsage>;
+  getDeploymentView?(params: {
+    accessToken: string;
+    owner: string;
+    repo: string;
+    ref?: string;
+    pullNumber?: number;
+  }): Promise<DeploymentViewResponse>;
 }
 
 export class OctokitGitHubService implements GitHubService {
@@ -312,5 +323,164 @@ export class OctokitGitHubService implements GitHubService {
         reason: 'Unable to reach GitHub billing API; showing local task counts.',
       };
     }
+  }
+
+  async getDeploymentView(params: {
+    accessToken: string;
+    owner: string;
+    repo: string;
+    ref?: string;
+    pullNumber?: number;
+  }): Promise<DeploymentViewResponse> {
+    const octokit = new Octokit({ auth: params.accessToken });
+    const { owner, repo } = params;
+
+    let targetRef = params.ref?.trim() || undefined;
+    let targetSha: string | undefined;
+
+    if (params.pullNumber) {
+      const { data: pr } = await octokit.rest.pulls.get({
+        owner,
+        repo,
+        pull_number: params.pullNumber,
+      });
+      targetRef = pr.head.ref;
+      targetSha = pr.head.sha;
+    }
+
+    type RawDeployment = Awaited<
+      ReturnType<typeof octokit.rest.repos.listDeployments>
+    >['data'][number];
+
+    const deploymentMap = new Map<number, RawDeployment>();
+    const addDeployments = (list: RawDeployment[]) => {
+      for (const item of list) {
+        if (!deploymentMap.has(item.id)) {
+          deploymentMap.set(item.id, item);
+        }
+      }
+    };
+
+    try {
+      if (targetSha) {
+        const { data: shaDeps } = await octokit.rest.repos.listDeployments({
+          owner,
+          repo,
+          sha: targetSha,
+          per_page: 8,
+        });
+        addDeployments(shaDeps);
+      }
+      if (targetRef && deploymentMap.size === 0) {
+        const { data: refDeps } = await octokit.rest.repos.listDeployments({
+          owner,
+          repo,
+          ref: targetRef,
+          per_page: 8,
+        });
+        addDeployments(refDeps);
+      }
+      if (!targetSha && !targetRef) {
+        const { data: recentDeps } = await octokit.rest.repos.listDeployments({
+          owner,
+          repo,
+          per_page: 10,
+        });
+        addDeployments(recentDeps);
+      }
+    } catch {
+      // Repositories without deployment permissions or history return an empty list safely.
+    }
+
+    const topDeployments = Array.from(deploymentMap.values()).slice(0, 6);
+    const deployments: DeploymentItem[] = await Promise.all(
+      topDeployments.map(async (d) => {
+        let state: DeploymentState = 'pending';
+        let description: string | null = d.description ?? null;
+        let previewUrl: string | null = null;
+        let logUrl: string | null = null;
+        let updatedAt = d.updated_at;
+
+        try {
+          const { data: statuses } = await octokit.rest.repos.listDeploymentStatuses({
+            owner,
+            repo,
+            deployment_id: d.id,
+            per_page: 1,
+          });
+          const latest = statuses[0];
+          if (latest) {
+            state = mapDeploymentState(latest.state);
+            description = latest.description || description;
+            previewUrl = latest.environment_url || null;
+            logUrl = latest.log_url || null;
+            updatedAt = latest.updated_at || updatedAt;
+          }
+        } catch {
+          // Keep default pending state if status lookup fails.
+        }
+
+        return {
+          id: String(d.id),
+          environment: d.environment || 'preview',
+          ref: d.ref,
+          sha: d.sha,
+          state,
+          description,
+          previewUrl,
+          logUrl,
+          creator: d.creator?.login ?? null,
+          createdAt: d.created_at,
+          updatedAt,
+        };
+      })
+    );
+
+    const checkRef = targetSha ?? targetRef;
+    let checks: CheckRunItem[] = [];
+    if (checkRef) {
+      try {
+        const { data: checksPayload } = await octokit.rest.checks.listForRef({
+          owner,
+          repo,
+          ref: checkRef,
+          per_page: 20,
+        });
+        checks = checksPayload.check_runs.map((run) => ({
+          id: String(run.id),
+          name: run.name,
+          status: run.status,
+          conclusion: run.conclusion ?? null,
+          htmlUrl: run.html_url ?? null,
+          startedAt: run.started_at ?? null,
+          completedAt: run.completed_at ?? null,
+        }));
+      } catch {
+        checks = [];
+      }
+    }
+
+    return {
+      repoFullName: `${owner}/${repo}`,
+      ref: targetRef ?? null,
+      prNumber: params.pullNumber ?? null,
+      deployments,
+      checks,
+    };
+  }
+}
+
+function mapDeploymentState(raw?: string | null): DeploymentState {
+  switch (raw) {
+    case 'pending':
+    case 'queued':
+    case 'in_progress':
+    case 'success':
+    case 'failure':
+    case 'error':
+    case 'inactive':
+      return raw;
+    default:
+      return 'unknown';
   }
 }

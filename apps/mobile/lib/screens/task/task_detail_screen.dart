@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -9,6 +10,7 @@ import '../../providers/api_provider.dart';
 import '../../providers/credentials_provider.dart';
 import '../../providers/tasks_provider.dart';
 import '../../widgets/activity_feed.dart';
+import '../../widgets/deployment_status_card.dart';
 import '../../widgets/diff_viewer.dart';
 import '../../widgets/provider_badge.dart';
 import '../../widgets/state_views.dart';
@@ -143,7 +145,49 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
     return null;
   }
 
+  String? _extractAnswerText(List<TaskEventModel> events) {
+    for (final event in events.reversed) {
+      if (event.type == 'answer') {
+        final msg = (event.payload['answer'] ?? event.payload['message'])
+            ?.toString()
+            .trim();
+        if (msg != null && msg.isNotEmpty) return msg;
+      }
+      if (event.type == 'status_change' && event.payload['activityLog'] is List) {
+        final log = event.payload['activityLog'] as List;
+        for (final entry in log.reversed) {
+          if (entry is Map && entry['type'] == 'answer') {
+            final msg = entry['message']?.toString().trim();
+            if (msg != null && msg.isNotEmpty) return msg;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  String _effortLabel(String effort) {
+    switch (effort) {
+      case 'low':
+        return 'Quick';
+      case 'high':
+        return 'Deep';
+      case 'medium':
+      default:
+        return 'Standard';
+    }
+  }
+
   String? _providerStatusHint(TaskModel task) {
+    if (task.mode == 'ask') {
+      if (task.status == TaskStatus.queued ||
+          task.status == TaskStatus.inProgress) {
+        return 'Inspecting repository read-only (no branch edits or PR)...';
+      }
+      if (task.status == TaskStatus.completed) {
+        return 'Read-only repository Q&A completed — no files modified or branches created.';
+      }
+    }
     switch (task.status) {
       case TaskStatus.awaitingReview:
         switch (task.provider) {
@@ -272,7 +316,12 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
       appBar: AppBar(
         title: Row(
           children: [
-            const Text('Task Detail'),
+            const Flexible(
+              child: Text(
+                'Task Detail',
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
             if (streamAsync.hasValue) ...[
               const SizedBox(width: 8),
               Container(
@@ -321,6 +370,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
           final isTerminal = _isTerminal(task.status);
           final isRetryable = _isRetryable(task.status);
           final statusHint = _providerStatusHint(task);
+          final answerText = _extractAnswerText(detail.events);
           final failureMessage =
               isRetryable ? _extractFailureMessage(detail.events) : null;
           return RefreshIndicator(
@@ -338,11 +388,58 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        SizedBox(
+                          width: double.infinity,
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              TaskStatusChip(status: task.status),
+                              ProviderBadge(provider: task.provider),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
                           children: [
-                            TaskStatusChip(status: task.status),
-                            ProviderBadge(provider: task.provider),
+                            Chip(
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                              avatar: Icon(
+                                task.mode == 'ask'
+                                    ? Icons.question_answer_outlined
+                                    : Icons.edit_outlined,
+                                size: 14,
+                              ),
+                              label: Text(
+                                task.mode == 'ask' ? 'Ask Repo' : 'Edit Code',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                            Chip(
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                              label: Text(
+                                _effortLabel(task.effort),
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                            if (task.model != null && task.model!.isNotEmpty)
+                              Chip(
+                                visualDensity: VisualDensity.compact,
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
+                                label: Text(
+                                  task.model!,
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                              ),
                           ],
                         ),
                         const SizedBox(height: 12),
@@ -351,9 +448,12 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                             children: [
                               const Icon(Icons.book_outlined, size: 16),
                               const SizedBox(width: 6),
-                              Text(
-                                task.repoFullName!,
-                                style: const TextStyle(fontWeight: FontWeight.w600),
+                              Expanded(
+                                child: Text(
+                                  task.repoFullName!,
+                                  style: const TextStyle(fontWeight: FontWeight.w600),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
                             ],
                           ),
@@ -425,18 +525,20 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                             spacing: 8,
                             runSpacing: 8,
                             children: [
-                              FilledButton.icon(
-                                onPressed: actionState.isRunning
-                                    ? null
-                                    : () => _handleApprove(task),
-                                icon: const Icon(Icons.check_circle_outline, size: 18),
-                                label: Text(
-                                  task.prUrl != null ? 'Approve & Merge' : 'Approve',
+                              if (task.mode != 'ask')
+                                FilledButton.icon(
+                                  onPressed: actionState.isRunning
+                                      ? null
+                                      : () => _handleApprove(task),
+                                  icon: const Icon(Icons.check_circle_outline, size: 18),
+                                  label: Text(
+                                    task.prUrl != null ? 'Approve & Merge' : 'Approve',
+                                  ),
                                 ),
-                              ),
-                              if (task.prUrl != null ||
-                                  task.provider == claudeRoutineProviderId ||
-                                  task.provider == geminiAntigravityProviderId)
+                              if (task.mode != 'ask' &&
+                                  (task.prUrl != null ||
+                                      task.provider == claudeRoutineProviderId ||
+                                      task.provider == geminiAntigravityProviderId))
                                 FilledButton.tonalIcon(
                                   onPressed: actionState.isRunning
                                       ? null
@@ -549,6 +651,14 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                       onTap: () => _openPrUrl(task.prUrl!),
                     ),
                   ),
+                  if (task.mode != 'ask') ...[
+                    const SizedBox(height: 12),
+                    DeploymentStatusCard(
+                      deploymentAsync: ref.watch(taskDeploymentsProvider(widget.taskId)),
+                      onRefresh: () =>
+                          ref.invalidate(taskDeploymentsProvider(widget.taskId)),
+                    ),
+                  ],
                   const SizedBox(height: 16),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -591,6 +701,72 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                           ),
                         ),
                       ),
+                ],
+                if (answerText != null) ...[
+                  const SizedBox(height: 14),
+                  Card(
+                    elevation: 1,
+                    color: Colors.teal.withValues(alpha: 0.08),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(color: Colors.teal.withValues(alpha: 0.35)),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Row(
+                                children: [
+                                  Icon(
+                                    Icons.question_answer_outlined,
+                                    color: Colors.teal,
+                                    size: 18,
+                                  ),
+                                  SizedBox(width: 8),
+                                  Text(
+                                    'Answer',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.teal,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.copy_outlined, size: 18),
+                                tooltip: 'Copy Answer',
+                                onPressed: () async {
+                                  final messenger =
+                                      ScaffoldMessenger.of(context);
+                                  await Clipboard.setData(
+                                    ClipboardData(text: answerText),
+                                  );
+                                  if (!mounted) return;
+                                  messenger.showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'Copied answer to clipboard.',
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          SelectableText(
+                            answerText,
+                            style: const TextStyle(fontSize: 14, height: 1.4),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ],
                 const SizedBox(height: 16),
                 const Text(
@@ -644,42 +820,60 @@ class _ApproveTaskDialogState extends State<_ApproveTaskDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: Text(widget.hasPr ? 'Approve & Merge PR' : 'Mark Completed'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            widget.hasPr
-                ? 'Confirm merging this pull request on GitHub and marking the task completed.'
-                : 'Mark this task as approved and completed?',
-          ),
-          if (widget.hasPr) ...[
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              initialValue: _selectedMethod,
-              decoration: const InputDecoration(
-                labelText: 'Merge method',
-                border: OutlineInputBorder(),
+      content: SingleChildScrollView(
+        child: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                widget.hasPr
+                    ? 'Confirm merging this pull request on GitHub and marking the task completed.'
+                    : 'Mark this task as approved and completed?',
               ),
-              items: const [
-                DropdownMenuItem(value: 'squash', child: Text('Squash and merge')),
-                DropdownMenuItem(
-                  value: 'merge',
-                  child: Text('Create a merge commit'),
-                ),
-                DropdownMenuItem(
-                  value: 'rebase',
-                  child: Text('Rebase and merge'),
+              if (widget.hasPr) ...[
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: _selectedMethod,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Merge method',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: const [
+                    DropdownMenuItem(
+                      value: 'squash',
+                      child: Text(
+                        'Squash and merge',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    DropdownMenuItem(
+                      value: 'merge',
+                      child: Text(
+                        'Create a merge commit',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    DropdownMenuItem(
+                      value: 'rebase',
+                      child: Text(
+                        'Rebase and merge',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) {
+                      setState(() => _selectedMethod = value);
+                    }
+                  },
                 ),
               ],
-              onChanged: (value) {
-                if (value != null) {
-                  setState(() => _selectedMethod = value);
-                }
-              },
-            ),
-          ],
-        ],
+            ],
+          ),
+        ),
       ),
       actions: [
         TextButton(

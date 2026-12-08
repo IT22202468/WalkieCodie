@@ -71,6 +71,13 @@ class ActivityFeed extends StatelessWidget {
           Icons.reply_outlined,
           Colors.teal,
         );
+      case 'answer':
+        return (
+          'Repository Answer',
+          (p['answer'] ?? p['message'])?.toString(),
+          Icons.question_answer_outlined,
+          Colors.teal,
+        );
       case 'error':
         return (
           'Error',

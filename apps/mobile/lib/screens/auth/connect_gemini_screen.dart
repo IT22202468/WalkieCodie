@@ -125,6 +125,7 @@ class _ConnectGeminiScreenState extends ConsumerState<ConnectGeminiScreen> {
                 children: [
                   DropdownButtonFormField<String>(
                     initialValue: _selectedModel,
+                    isExpanded: true,
                     decoration: InputDecoration(
                       labelText: 'Antigravity Gemini Model',
                       border: OutlineInputBorder(
@@ -135,7 +136,10 @@ class _ConnectGeminiScreenState extends ConsumerState<ConnectGeminiScreen> {
                         .map(
                           (m) => DropdownMenuItem<String>(
                             value: m.id,
-                            child: Text(m.label),
+                            child: Text(
+                              m.label,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         )
                         .toList(),

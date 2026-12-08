@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { ProviderIdSchema, TaskActivityEventSchema } from './provider.js';
+import {
+  ProviderIdSchema,
+  TaskActivityEventSchema,
+  TaskTokenUsageSchema,
+} from './provider.js';
 
 export const TaskStatusSchema = z.enum([
   'queued',
@@ -12,12 +16,26 @@ export const TaskStatusSchema = z.enum([
 ]);
 export type TaskStatus = z.infer<typeof TaskStatusSchema>;
 
+export const TaskModeSchema = z.enum(['edit', 'ask']);
+export type TaskMode = z.infer<typeof TaskModeSchema>;
+
+export const TaskEffortSchema = z.enum(['low', 'medium', 'high']);
+export type TaskEffort = z.infer<typeof TaskEffortSchema>;
+
+export const ModelIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .regex(/^[a-z0-9][a-z0-9._:/-]{0,79}$/i, 'Invalid model identifier');
+
 export const TaskEventTypeSchema = z.enum([
   'prompt_submitted',
   'status_change',
   'activity',
   'followup',
   'pr_opened',
+  'answer',
   'error',
 ]);
 export type TaskEventType = z.infer<typeof TaskEventTypeSchema>;
@@ -29,13 +47,38 @@ export const TaskSchema = z.object({
   provider: ProviderIdSchema,
   providerTaskId: z.string(),
   status: TaskStatusSchema,
+  mode: TaskModeSchema.optional(),
+  effort: TaskEffortSchema.optional(),
+  model: z.string().nullable().optional(),
   prompt: z.string(),
   prUrl: z.string().nullable().optional(),
   repoFullName: z.string().optional(),
+  tokenUsage: TaskTokenUsageSchema.optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });
 export type Task = z.infer<typeof TaskSchema>;
+
+export const CliRunRecordSchema = z.object({
+  id: z.string().min(1),
+  userId: z.string().uuid().nullable().optional(),
+  provider: ProviderIdSchema,
+  repoFullName: z.string().min(1),
+  baseBranch: z.string().min(1),
+  branchName: z.string().min(1),
+  repoDir: z.string().min(1),
+  sessionId: z.string().nullable().optional(),
+  model: z.string().nullable().optional(),
+  mode: TaskModeSchema.default('edit'),
+  effort: TaskEffortSchema.default('medium'),
+  status: TaskStatusSchema,
+  prUrl: z.string().nullable().optional(),
+  activityLog: z.array(TaskActivityEventSchema).default([]),
+  tokenUsage: TaskTokenUsageSchema.optional(),
+  createdAt: z.string().datetime().optional(),
+  updatedAt: z.string().datetime().optional(),
+});
+export type CliRunRecord = z.infer<typeof CliRunRecordSchema>;
 
 export const TaskEventSchema = z.object({
   id: z.string().uuid(),
@@ -51,6 +94,10 @@ export const CreateTaskInputSchema = z.object({
   prompt: z.string().min(1, 'Prompt is required'),
   provider: ProviderIdSchema,
   baseBranch: z.string().optional(),
+  mode: TaskModeSchema.default('edit'),
+  effort: TaskEffortSchema.default('medium'),
+  model: ModelIdSchema.optional(),
+  continueTaskId: z.string().uuid().optional(),
 });
 export type CreateTaskInput = z.infer<typeof CreateTaskInputSchema>;
 

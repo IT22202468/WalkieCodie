@@ -1,6 +1,7 @@
 import {
   and,
   asc,
+  cliRuns,
   desc,
   devicePushTokens,
   eq,
@@ -12,7 +13,9 @@ import {
   users,
   type DbClient,
 } from '@walkie-codie/db';
+import type { CliRunStore } from '@walkie-codie/providers';
 import type {
+  CliRunRecord,
   ConnectRepoInput,
   DevicePushToken,
   ProviderId,
@@ -21,9 +24,14 @@ import type {
   Repo,
   StatusUsageCount,
   Task,
+  TaskActivityEvent,
+  TaskEffort,
   TaskEvent,
   TaskEventType,
+  TaskMode,
   TaskStatus,
+  TaskTokenUsage,
+  TokenUsageSummary,
   User,
   UserCredentialSummary,
 } from '@walkie-codie/shared-types';
@@ -43,6 +51,9 @@ export interface CreateTaskRecordInput {
   status: TaskStatus;
   prompt: string;
   baseBranch: string;
+  mode?: TaskMode;
+  effort?: TaskEffort;
+  model?: string | null;
   repoFullName?: string;
 }
 
@@ -50,6 +61,7 @@ export interface UpdateTaskFromPollInput {
   taskId: string;
   status: TaskStatus;
   prUrl?: string | null;
+  tokenUsage?: TaskTokenUsage;
   events?: Array<{
     type: TaskEventType;
     payload: Record<string, unknown>;
@@ -81,6 +93,12 @@ export interface LocalUsageMetrics {
   tasksLast30Days: number;
   byStatus: StatusUsageCount[];
   byProvider: ProviderUsageCount[];
+  tokenUsage?: TokenUsageSummary;
+  claudeWindowUsage?: {
+    tokensLast5Hours: number;
+    tokensLast7Days: number;
+    costLast7DaysUsd: number;
+  };
 }
 
 export interface DataStore {
@@ -112,6 +130,9 @@ export interface DataStore {
   deletePushTokensByValues(tokens: string[]): Promise<void>;
   listUserPushTokens(userId: string): Promise<string[]>;
   getUserUsageMetrics(userId: string): Promise<LocalUsageMetrics>;
+  saveRun?(record: CliRunRecord): Promise<void>;
+  getRun?(runId: string): Promise<CliRunRecord | null>;
+  markInterruptedRunsFailed?(provider: ProviderId, message: string): Promise<number>;
 }
 
 function toUserDto(row: typeof users.$inferSelect): User {
@@ -143,9 +164,20 @@ function toTaskDto(row: typeof tasks.$inferSelect, repoFullName?: string): Task 
     provider: row.provider as ProviderId,
     providerTaskId: row.providerTaskId,
     status: row.status as TaskStatus,
+    mode: (row.mode as TaskMode) ?? 'edit',
+    effort: (row.effort as TaskEffort) ?? 'medium',
+    model: row.model ?? null,
     prompt: row.prompt,
     prUrl: row.prUrl,
     ...(repoFullName ? { repoFullName } : {}),
+    tokenUsage: {
+      inputTokens: row.inputTokens ?? 0,
+      outputTokens: row.outputTokens ?? 0,
+      cacheReadTokens: row.cacheReadTokens ?? 0,
+      thinkingTokens: row.thinkingTokens ?? 0,
+      totalTokens: row.totalTokens ?? 0,
+      costUsd: row.costUsd ?? 0,
+    },
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -161,7 +193,36 @@ function toTaskEventDto(row: typeof taskEvents.$inferSelect): TaskEvent {
   };
 }
 
-export class DrizzleDataStore implements DataStore {
+function toCliRunRecord(row: typeof cliRuns.$inferSelect): CliRunRecord {
+  return {
+    id: row.id,
+    userId: row.userId,
+    provider: row.provider as ProviderId,
+    repoFullName: row.repoFullName,
+    baseBranch: row.baseBranch,
+    branchName: row.branchName,
+    repoDir: row.repoDir,
+    sessionId: row.sessionId,
+    model: row.model,
+    mode: (row.mode as TaskMode) ?? 'edit',
+    effort: (row.effort as TaskEffort) ?? 'medium',
+    status: row.status as TaskStatus,
+    prUrl: row.prUrl,
+    activityLog: (Array.isArray(row.activityLog) ? row.activityLog : []) as TaskActivityEvent[],
+    tokenUsage: {
+      inputTokens: row.inputTokens ?? 0,
+      outputTokens: row.outputTokens ?? 0,
+      cacheReadTokens: row.cacheReadTokens ?? 0,
+      thinkingTokens: row.thinkingTokens ?? 0,
+      totalTokens: row.totalTokens ?? 0,
+      costUsd: row.costUsd ?? 0,
+    },
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export class DrizzleDataStore implements DataStore, CliRunStore {
   constructor(private readonly db: DbClient) {}
 
   async upsertGitHubUser(input: UpsertGitHubUserInput): Promise<User> {
@@ -357,6 +418,8 @@ export class DrizzleDataStore implements DataStore {
   }
 
   async createTaskWithEvent(input: CreateTaskRecordInput): Promise<Task> {
+    const mode = input.mode ?? 'edit';
+    const effort = input.effort ?? 'medium';
     const [created] = await this.db
       .insert(tasks)
       .values({
@@ -365,6 +428,9 @@ export class DrizzleDataStore implements DataStore {
         provider: input.provider,
         providerTaskId: input.providerTaskId,
         status: input.status,
+        mode,
+        effort,
+        model: input.model ?? null,
         prompt: input.prompt,
       })
       .returning();
@@ -376,6 +442,9 @@ export class DrizzleDataStore implements DataStore {
         prompt: input.prompt,
         provider: input.provider,
         baseBranch: input.baseBranch,
+        mode,
+        effort,
+        ...(input.model ? { model: input.model } : {}),
         providerTaskId: input.providerTaskId,
       },
     });
@@ -445,6 +514,16 @@ export class DrizzleDataStore implements DataStore {
       .set({
         status: input.status,
         ...(input.prUrl !== undefined ? { prUrl: input.prUrl } : {}),
+        ...(input.tokenUsage
+          ? {
+              inputTokens: input.tokenUsage.inputTokens,
+              outputTokens: input.tokenUsage.outputTokens,
+              cacheReadTokens: input.tokenUsage.cacheReadTokens,
+              thinkingTokens: input.tokenUsage.thinkingTokens,
+              totalTokens: input.tokenUsage.totalTokens,
+              costUsd: input.tokenUsage.costUsd,
+            }
+          : {}),
         updatedAt: new Date(),
       })
       .where(eq(tasks.id, input.taskId))
@@ -567,41 +646,234 @@ export class DrizzleDataStore implements DataStore {
         status: tasks.status,
         provider: tasks.provider,
         createdAt: tasks.createdAt,
+        inputTokens: tasks.inputTokens,
+        outputTokens: tasks.outputTokens,
+        cacheReadTokens: tasks.cacheReadTokens,
+        thinkingTokens: tasks.thinkingTokens,
+        totalTokens: tasks.totalTokens,
+        costUsd: tasks.costUsd,
       })
       .from(tasks)
       .where(eq(tasks.userId, userId));
 
     return summarizeUsageRows(rows);
   }
+
+  async saveRun(record: CliRunRecord): Promise<void> {
+    const now = record.updatedAt ? new Date(record.updatedAt) : new Date();
+    const createdAt = record.createdAt ? new Date(record.createdAt) : now;
+    await this.db
+      .insert(cliRuns)
+      .values({
+        id: record.id,
+        userId: record.userId ?? null,
+        provider: record.provider,
+        repoFullName: record.repoFullName,
+        baseBranch: record.baseBranch,
+        branchName: record.branchName,
+        repoDir: record.repoDir,
+        sessionId: record.sessionId ?? null,
+        model: record.model ?? null,
+        mode: record.mode ?? 'edit',
+        effort: record.effort ?? 'medium',
+        status: record.status,
+        prUrl: record.prUrl ?? null,
+        activityLog: record.activityLog ?? [],
+        inputTokens: record.tokenUsage?.inputTokens ?? 0,
+        outputTokens: record.tokenUsage?.outputTokens ?? 0,
+        cacheReadTokens: record.tokenUsage?.cacheReadTokens ?? 0,
+        thinkingTokens: record.tokenUsage?.thinkingTokens ?? 0,
+        totalTokens: record.tokenUsage?.totalTokens ?? 0,
+        costUsd: record.tokenUsage?.costUsd ?? 0,
+        createdAt,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: cliRuns.id,
+        set: {
+          sessionId: record.sessionId ?? null,
+          model: record.model ?? null,
+          mode: record.mode ?? 'edit',
+          effort: record.effort ?? 'medium',
+          status: record.status,
+          prUrl: record.prUrl ?? null,
+          activityLog: record.activityLog ?? [],
+          inputTokens: record.tokenUsage?.inputTokens ?? 0,
+          outputTokens: record.tokenUsage?.outputTokens ?? 0,
+          cacheReadTokens: record.tokenUsage?.cacheReadTokens ?? 0,
+          thinkingTokens: record.tokenUsage?.thinkingTokens ?? 0,
+          totalTokens: record.tokenUsage?.totalTokens ?? 0,
+          costUsd: record.tokenUsage?.costUsd ?? 0,
+          updatedAt: now,
+        },
+      });
+  }
+
+  async getRun(runId: string): Promise<CliRunRecord | null> {
+    const [row] = await this.db
+      .select()
+      .from(cliRuns)
+      .where(eq(cliRuns.id, runId))
+      .limit(1);
+
+    return row ? toCliRunRecord(row) : null;
+  }
+
+  async markInterruptedRunsFailed(
+    provider: ProviderId,
+    message: string
+  ): Promise<number> {
+    const activeRows = await this.db
+      .select()
+      .from(cliRuns)
+      .where(
+        and(
+          eq(cliRuns.provider, provider),
+          inArray(cliRuns.status, ['queued', 'in_progress'])
+        )
+      );
+
+    if (activeRows.length === 0) {
+      return 0;
+    }
+
+    const now = new Date();
+    for (const row of activeRows) {
+      const existingLog = Array.isArray(row.activityLog)
+        ? (row.activityLog as TaskActivityEvent[])
+        : [];
+      const interruptedEvent: TaskActivityEvent = {
+        id: `${row.id}:interrupted:${now.getTime()}`,
+        type: 'error',
+        message,
+        timestamp: now.toISOString(),
+      };
+
+      await this.db
+        .update(cliRuns)
+        .set({
+          status: 'failed',
+          activityLog: [...existingLog, interruptedEvent],
+          updatedAt: now,
+        })
+        .where(eq(cliRuns.id, row.id));
+    }
+
+    return activeRows.length;
+  }
 }
 
 export function summarizeUsageRows(
-  rows: Array<{ status: string; provider: string; createdAt: Date | string }>
+  rows: Array<{
+    status: string;
+    provider: string;
+    createdAt: Date | string;
+    inputTokens?: number | null;
+    outputTokens?: number | null;
+    cacheReadTokens?: number | null;
+    thinkingTokens?: number | null;
+    totalTokens?: number | null;
+    costUsd?: number | null;
+    tokenUsage?: TaskTokenUsage | null;
+  }>
 ): LocalUsageMetrics {
   const now = new Date();
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
   const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+  const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+  const fiveHoursAgo = new Date(now.getTime() - 5 * 60 * 60 * 1000);
 
   let tasksThisMonth = 0;
   let tasksLast30Days = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cacheReadTokens = 0;
+  let thinkingTokens = 0;
+  let totalTokens = 0;
+  let estimatedCostUsd = 0;
+  let tokensThisMonth = 0;
+  let tokensLast5Hours = 0;
+  let claudeTokensLast5Hours = 0;
+  let claudeTokensLast7Days = 0;
+  let claudeCostLast7DaysUsd = 0;
+
   const statusMap = new Map<TaskStatus, number>();
-  const providerMap = new Map<ProviderId, number>();
+  const providerMap = new Map<
+    ProviderId,
+    {
+      count: number;
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens: number;
+      thinkingTokens: number;
+      totalTokens: number;
+      costUsd: number;
+    }
+  >();
 
   for (const row of rows) {
     const created =
       row.createdAt instanceof Date ? row.createdAt : new Date(row.createdAt);
+    const inTok = row.tokenUsage?.inputTokens ?? row.inputTokens ?? 0;
+    const outTok = row.tokenUsage?.outputTokens ?? row.outputTokens ?? 0;
+    const cacheTok = row.tokenUsage?.cacheReadTokens ?? row.cacheReadTokens ?? 0;
+    const thinkTok = row.tokenUsage?.thinkingTokens ?? row.thinkingTokens ?? 0;
+    const rowTotal =
+      row.tokenUsage?.totalTokens ??
+      row.totalTokens ??
+      inTok + outTok + cacheTok + thinkTok;
+    const rowCost = row.tokenUsage?.costUsd ?? row.costUsd ?? 0;
+
     if (created >= monthStart) {
       tasksThisMonth += 1;
+      tokensThisMonth += rowTotal;
     }
     if (created >= thirtyDaysAgo) {
       tasksLast30Days += 1;
     }
+    if (created >= fiveHoursAgo) {
+      tokensLast5Hours += rowTotal;
+    }
+
+    inputTokens += inTok;
+    outputTokens += outTok;
+    cacheReadTokens += cacheTok;
+    thinkingTokens += thinkTok;
+    totalTokens += rowTotal;
+    estimatedCostUsd += rowCost;
 
     const st = row.status as TaskStatus;
     statusMap.set(st, (statusMap.get(st) ?? 0) + 1);
 
     const prov = row.provider as ProviderId;
-    providerMap.set(prov, (providerMap.get(prov) ?? 0) + 1);
+    if (prov === 'claude_routine') {
+      if (created >= fiveHoursAgo) {
+        claudeTokensLast5Hours += rowTotal;
+      }
+      if (created >= sevenDaysAgo) {
+        claudeTokensLast7Days += rowTotal;
+        claudeCostLast7DaysUsd += rowCost;
+      }
+    }
+
+    const existingProv = providerMap.get(prov) ?? {
+      count: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      thinkingTokens: 0,
+      totalTokens: 0,
+      costUsd: 0,
+    };
+    providerMap.set(prov, {
+      count: existingProv.count + 1,
+      inputTokens: existingProv.inputTokens + inTok,
+      outputTokens: existingProv.outputTokens + outTok,
+      cacheReadTokens: existingProv.cacheReadTokens + cacheTok,
+      thinkingTokens: existingProv.thinkingTokens + thinkTok,
+      totalTokens: existingProv.totalTokens + rowTotal,
+      costUsd: Number((existingProv.costUsd + rowCost).toFixed(6)),
+    });
   }
 
   return {
@@ -612,9 +884,24 @@ export function summarizeUsageRows(
       status,
       count,
     })),
-    byProvider: Array.from(providerMap.entries()).map(([provider, count]) => ({
+    byProvider: Array.from(providerMap.entries()).map(([provider, stats]) => ({
       provider,
-      count,
+      ...stats,
     })),
+    tokenUsage: {
+      inputTokens,
+      outputTokens,
+      cacheReadTokens,
+      thinkingTokens,
+      totalTokens,
+      estimatedCostUsd: Number(estimatedCostUsd.toFixed(6)),
+      tokensThisMonth,
+      tokensLast5Hours,
+    },
+    claudeWindowUsage: {
+      tokensLast5Hours: claudeTokensLast5Hours,
+      tokensLast7Days: claudeTokensLast7Days,
+      costLast7DaysUsd: Number(claudeCostLast7DaysUsd.toFixed(6)),
+    },
   };
 }

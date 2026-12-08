@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../models/provider_models.dart';
 import '../models/repo_model.dart';
+import '../models/task_model.dart';
 import '../providers/credentials_provider.dart';
 import '../providers/repos_provider.dart';
 import '../providers/tasks_provider.dart';
@@ -48,6 +50,10 @@ class PromptInputCard extends ConsumerStatefulWidget {
 
 class _PromptInputCardState extends ConsumerState<PromptInputCard> {
   final TextEditingController _promptController = TextEditingController();
+  String _selectedMode = 'edit';
+  String _selectedEffort = 'medium';
+  String? _selectedModel;
+  String? _continueTaskId;
 
   @override
   void dispose() {
@@ -97,6 +103,7 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
     RepoModel activeRepo,
     String selectedProvider,
     _ProviderUiMeta meta,
+    String? continueTaskId,
   ) async {
     final prompt = _promptController.text.trim();
     if (prompt.isEmpty) {
@@ -106,15 +113,23 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
       return;
     }
 
+    final effectiveMode = continueTaskId != null ? 'edit' : _selectedMode;
     final created = await ref.read(createTaskProvider.notifier).submitTask(
           repoId: activeRepo.id,
           prompt: prompt,
           provider: selectedProvider,
           baseBranch: activeRepo.defaultBranch,
+          mode: effectiveMode,
+          effort: _selectedEffort,
+          model: _selectedModel,
+          continueTaskId: continueTaskId,
         );
 
     if (created != null && mounted) {
       _promptController.clear();
+      setState(() {
+        _continueTaskId = null;
+      });
       context.push('/task/${created.id}');
     }
   }
@@ -137,6 +152,30 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
 
     final activeRepo = selectedRepo ??
         (widget.connectedRepos.isNotEmpty ? widget.connectedRepos.first : null);
+    final supportsAskMode = selectedProvider != githubCopilotProviderId;
+    final effectiveMode = supportsAskMode ? _selectedMode : 'edit';
+    final availableModels = modelsForProvider(selectedProvider);
+    final selectedModelValue =
+        availableModels.any((m) => m.id == (_selectedModel ?? ''))
+            ? (_selectedModel ?? '')
+            : '';
+    final allTasks = ref.watch(tasksProvider).asData?.value ?? const <TaskModel>[];
+    final continuableTasks = activeRepo == null
+        ? const <TaskModel>[]
+        : allTasks
+            .where(
+              (t) =>
+                  t.repoId == activeRepo.id &&
+                  t.mode == 'edit' &&
+                  (t.status == TaskStatus.awaitingReview ||
+                      t.status == TaskStatus.completed),
+            )
+            .toList();
+    final validContinueId =
+        continuableTasks.any((t) => t.id == _continueTaskId)
+            ? _continueTaskId
+            : null;
+    final isAskMode = effectiveMode == 'ask' && validContinueId == null;
 
     return Card(
       elevation: 2,
@@ -176,9 +215,16 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
                 onSelectionChanged: createState.isSubmitting
                     ? null
                     : (selection) {
+                        final nextProvider = selection.first;
                         ref
                             .read(selectedProviderProvider.notifier)
-                            .select(selection.first);
+                            .select(nextProvider);
+                        setState(() {
+                          _selectedModel = null;
+                          if (nextProvider == githubCopilotProviderId) {
+                            _selectedMode = 'edit';
+                          }
+                        });
                       },
               ),
             ),
@@ -227,15 +273,152 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
                   ),
                 ],
               ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    label: const Text('Edit Code', style: TextStyle(fontSize: 12)),
+                    selected: !isAskMode,
+                    onSelected: createState.isSubmitting
+                        ? null
+                        : (_) {
+                            setState(() {
+                              _selectedMode = 'edit';
+                            });
+                          },
+                  ),
+                  if (supportsAskMode)
+                    ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      label: const Text('Ask Repo', style: TextStyle(fontSize: 12)),
+                      avatar: const Icon(Icons.question_answer_outlined, size: 14),
+                      selected: isAskMode,
+                      onSelected: createState.isSubmitting || validContinueId != null
+                          ? null
+                          : (_) {
+                              setState(() {
+                                _selectedMode = 'ask';
+                                if (_selectedEffort == 'medium') {
+                                  _selectedEffort = 'low';
+                                }
+                              });
+                            },
+                    ),
+                  ...taskEffortOptions.map(
+                    (opt) => ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      label: Text(opt.label, style: const TextStyle(fontSize: 12)),
+                      tooltip: opt.subtitle,
+                      selected: _selectedEffort == opt.id,
+                      onSelected: createState.isSubmitting
+                          ? null
+                          : (_) {
+                              setState(() {
+                                _selectedEffort = opt.id;
+                              });
+                            },
+                    ),
+                  ),
+                ],
+              ),
               const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                initialValue: selectedModelValue,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: 'Model',
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                items: availableModels
+                    .map(
+                      (m) => DropdownMenuItem<String>(
+                        value: m.id,
+                        child: Text(
+                          m.label,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: createState.isSubmitting
+                    ? null
+                    : (val) {
+                        setState(() {
+                          _selectedModel =
+                              val == null || val.isEmpty ? null : val;
+                        });
+                      },
+              ),
+              if (continuableTasks.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  initialValue: validContinueId ?? '',
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: 'Target Session',
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  items: [
+                    const DropdownMenuItem<String>(
+                      value: '',
+                      child: Text('New Task & Branch'),
+                    ),
+                    ...continuableTasks.take(10).map(
+                          (task) => DropdownMenuItem<String>(
+                            value: task.id,
+                            child: Text(
+                              'Continue: ${task.prompt}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                  ],
+                  onChanged: createState.isSubmitting
+                      ? null
+                      : (val) {
+                          setState(() {
+                            _continueTaskId =
+                                val == null || val.isEmpty ? null : val;
+                            if (_continueTaskId != null) {
+                              _selectedMode = 'edit';
+                            }
+                          });
+                        },
+                ),
+              ],
+              const SizedBox(height: 10),
               TextField(
                 controller: _promptController,
                 minLines: 3,
                 maxLines: 6,
                 enabled: !createState.isSubmitting,
                 decoration: InputDecoration(
-                  hintText:
-                      'Describe the bugfix, feature, or refactor for ${meta.displayName}...',
+                  hintText: isAskMode
+                      ? 'Ask a read-only question about ${activeRepo.fullName}...'
+                      : validContinueId != null
+                          ? 'Describe follow-up changes for the existing branch...'
+                          : 'Describe the bugfix, feature, or refactor for ${meta.displayName}...',
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
@@ -262,18 +445,31 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
               FilledButton.icon(
                 onPressed: createState.isSubmitting
                     ? null
-                    : () => _submit(activeRepo, selectedProvider, meta),
+                    : () => _submit(
+                          activeRepo,
+                          selectedProvider,
+                          meta,
+                          validContinueId,
+                        ),
                 icon: createState.isSubmitting
                     ? const SizedBox(
                         width: 18,
                         height: 18,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Icon(Icons.send),
+                    : Icon(
+                        isAskMode
+                            ? Icons.question_answer_outlined
+                            : Icons.send,
+                      ),
                 label: Text(
                   createState.isSubmitting
                       ? 'Launching Task...'
-                      : 'Send to ${meta.displayName}',
+                      : validContinueId != null
+                          ? 'Continue on ${meta.displayName}'
+                          : isAskMode
+                              ? 'Ask ${meta.displayName}'
+                              : 'Send to ${meta.displayName}',
                 ),
                 style: FilledButton.styleFrom(
                   minimumSize: const Size(double.infinity, 46),

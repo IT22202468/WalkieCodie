@@ -1,4 +1,13 @@
-import { pgTable, uuid, text, timestamp, bigint, jsonb } from 'drizzle-orm/pg-core';
+import {
+  pgTable,
+  uuid,
+  text,
+  timestamp,
+  bigint,
+  jsonb,
+  integer,
+  doublePrecision,
+} from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 
 // Users table
@@ -46,8 +55,43 @@ export const tasks = pgTable('tasks', {
   provider: text('provider').notNull(), // 'github_copilot' | 'claude_routine' | 'gemini_antigravity'
   providerTaskId: text('provider_task_id').notNull(),
   status: text('status').notNull(), // queued | in_progress | awaiting_review | completed | failed | timed_out | cancelled
+  mode: text('mode').notNull().default('edit'), // 'edit' | 'ask'
+  effort: text('effort').notNull().default('medium'), // 'low' | 'medium' | 'high'
+  model: text('model'),
   prompt: text('prompt').notNull(),
   prUrl: text('pr_url'),
+  inputTokens: integer('input_tokens').default(0).notNull(),
+  outputTokens: integer('output_tokens').default(0).notNull(),
+  cacheReadTokens: integer('cache_read_tokens').default(0).notNull(),
+  thinkingTokens: integer('thinking_tokens').default(0).notNull(),
+  totalTokens: integer('total_tokens').default(0).notNull(),
+  costUsd: doublePrecision('cost_usd').default(0).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+// Persisted local CLI runs (`agy`, `claude`) so runs & workspaces survive backend restarts
+export const cliRuns = pgTable('cli_runs', {
+  id: text('id').primaryKey(),
+  userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+  provider: text('provider').notNull(), // 'claude_routine' | 'gemini_antigravity'
+  repoFullName: text('repo_full_name').notNull(),
+  baseBranch: text('base_branch').notNull(),
+  branchName: text('branch_name').notNull(),
+  repoDir: text('repo_dir').notNull(),
+  sessionId: text('session_id'),
+  model: text('model'),
+  mode: text('mode').notNull().default('edit'),
+  effort: text('effort').notNull().default('medium'),
+  status: text('status').notNull(),
+  prUrl: text('pr_url'),
+  activityLog: jsonb('activity_log').$type<unknown[]>().default([]).notNull(),
+  inputTokens: integer('input_tokens').default(0).notNull(),
+  outputTokens: integer('output_tokens').default(0).notNull(),
+  cacheReadTokens: integer('cache_read_tokens').default(0).notNull(),
+  thinkingTokens: integer('thinking_tokens').default(0).notNull(),
+  totalTokens: integer('total_tokens').default(0).notNull(),
+  costUsd: doublePrecision('cost_usd').default(0).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
@@ -81,6 +125,7 @@ export const usersRelations = relations(users, ({ many }) => ({
   repos: many(repos),
   tasks: many(tasks),
   deviceTokens: many(devicePushTokens),
+  cliRuns: many(cliRuns),
 }));
 
 export const userCredentialsRelations = relations(userCredentials, ({ one }) => ({
@@ -124,6 +169,13 @@ export const devicePushTokensRelations = relations(devicePushTokens, ({ one }) =
   }),
 }));
 
+export const cliRunsRelations = relations(cliRuns, ({ one }) => ({
+  user: one(users, {
+    fields: [cliRuns.userId],
+    references: [users.id],
+  }),
+}));
+
 export type UserRow = typeof users.$inferSelect;
 export type NewUserRow = typeof users.$inferInsert;
 export type UserCredentialRow = typeof userCredentials.$inferSelect;
@@ -136,3 +188,5 @@ export type TaskEventRow = typeof taskEvents.$inferSelect;
 export type NewTaskEventRow = typeof taskEvents.$inferInsert;
 export type DevicePushTokenRow = typeof devicePushTokens.$inferSelect;
 export type NewDevicePushTokenRow = typeof devicePushTokens.$inferInsert;
+export type CliRunRow = typeof cliRuns.$inferSelect;
+export type NewCliRunRow = typeof cliRuns.$inferInsert;

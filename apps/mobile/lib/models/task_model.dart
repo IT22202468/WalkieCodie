@@ -55,6 +55,9 @@ class TaskModel {
   final String provider;
   final String providerTaskId;
   final TaskStatus status;
+  final String mode;
+  final String effort;
+  final String? model;
   final String prompt;
   final String? prUrl;
   final String? repoFullName;
@@ -68,6 +71,9 @@ class TaskModel {
     required this.provider,
     required this.providerTaskId,
     required this.status,
+    this.mode = 'edit',
+    this.effort = 'medium',
+    this.model,
     required this.prompt,
     this.prUrl,
     this.repoFullName,
@@ -83,6 +89,9 @@ class TaskModel {
       provider: json['provider'] as String,
       providerTaskId: json['providerTaskId'] as String,
       status: TaskStatus.fromString(json['status'] as String),
+      mode: (json['mode'] as String?) ?? 'edit',
+      effort: (json['effort'] as String?) ?? 'medium',
+      model: json['model'] as String?,
       prompt: json['prompt'] as String,
       prUrl: json['prUrl'] as String?,
       repoFullName: json['repoFullName'] as String?,
@@ -99,6 +108,9 @@ class TaskModel {
       'provider': provider,
       'providerTaskId': providerTaskId,
       'status': status.toSerializedString(),
+      'mode': mode,
+      'effort': effort,
+      if (model != null) 'model': model,
       'prompt': prompt,
       'prUrl': prUrl,
       if (repoFullName != null) 'repoFullName': repoFullName,

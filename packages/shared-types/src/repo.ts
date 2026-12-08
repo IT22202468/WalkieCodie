@@ -35,3 +35,50 @@ export const ConnectRepoInputSchema = z.object({
   defaultBranch: z.string().min(1),
 });
 export type ConnectRepoInput = z.infer<typeof ConnectRepoInputSchema>;
+
+export const DeploymentStateSchema = z.enum([
+  'pending',
+  'queued',
+  'in_progress',
+  'success',
+  'failure',
+  'error',
+  'inactive',
+  'unknown',
+]);
+export type DeploymentState = z.infer<typeof DeploymentStateSchema>;
+
+export const DeploymentItemSchema = z.object({
+  id: z.string(),
+  environment: z.string(),
+  ref: z.string(),
+  sha: z.string(),
+  state: DeploymentStateSchema,
+  description: z.string().nullable().optional(),
+  previewUrl: z.string().nullable().optional(),
+  logUrl: z.string().nullable().optional(),
+  creator: z.string().nullable().optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type DeploymentItem = z.infer<typeof DeploymentItemSchema>;
+
+export const CheckRunItemSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  status: z.string(),
+  conclusion: z.string().nullable().optional(),
+  htmlUrl: z.string().nullable().optional(),
+  startedAt: z.string().nullable().optional(),
+  completedAt: z.string().nullable().optional(),
+});
+export type CheckRunItem = z.infer<typeof CheckRunItemSchema>;
+
+export const DeploymentViewResponseSchema = z.object({
+  repoFullName: z.string(),
+  ref: z.string().nullable().optional(),
+  prNumber: z.number().int().positive().nullable().optional(),
+  deployments: z.array(DeploymentItemSchema),
+  checks: z.array(CheckRunItemSchema),
+});
+export type DeploymentViewResponse = z.infer<typeof DeploymentViewResponseSchema>;

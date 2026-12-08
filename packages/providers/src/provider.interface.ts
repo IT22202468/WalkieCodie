@@ -1,22 +1,30 @@
 import type {
   ProviderId,
   ProviderCredentials,
+  TaskEffort,
+  TaskMode,
   TaskStatus,
   TaskActivityEvent,
+  TaskTokenUsage,
 } from '@walkie-codie/shared-types';
 
 export interface CreateTaskInput {
+  userId?: string;
   repoFullName: string;
   baseBranch: string;
   prompt: string;
   userCredentials: ProviderCredentials;
   repoAccessToken?: string;
+  mode?: TaskMode;
+  effort?: TaskEffort;
+  model?: string;
 }
 
 export interface TaskStatusResult {
   status: TaskStatus;
   prUrl?: string;
   activityLog?: TaskActivityEvent[];
+  tokenUsage?: TaskTokenUsage;
 }
 
 export interface AgentTaskProvider {
@@ -26,7 +34,12 @@ export interface AgentTaskProvider {
 
   getTaskStatus(providerTaskId: string, creds: ProviderCredentials): Promise<TaskStatusResult>;
 
-  sendFollowup(providerTaskId: string, prompt: string, creds: ProviderCredentials): Promise<void>;
+  sendFollowup(
+    providerTaskId: string,
+    prompt: string,
+    creds: ProviderCredentials,
+    repoAccessToken?: string
+  ): Promise<void>;
 
   cancelTask(providerTaskId: string, creds: ProviderCredentials): Promise<void>;
 }

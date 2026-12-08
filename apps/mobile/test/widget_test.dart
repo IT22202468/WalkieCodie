@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/app.dart';
 import 'package:mobile/models/credential_model.dart';
+import 'package:mobile/models/deployment_model.dart';
 import 'package:mobile/models/diff_model.dart';
 import 'package:mobile/models/github_repo_model.dart';
 import 'package:mobile/models/repo_model.dart';
@@ -123,6 +124,12 @@ void main() {
     expect(find.text('WalkieCodie'), findsOneWidget);
     expect(find.text('@octocat'), findsOneWidget);
     expect(find.text('Send to Copilot'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Add dark mode toggle'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
     expect(find.text('Add dark mode toggle'), findsOneWidget);
     expect(find.text('In Progress'), findsOneWidget);
 
@@ -177,6 +184,37 @@ void main() {
           taskDetailProvider('task-1').overrideWith(
             (ref) async => TaskDetailData(task: mockTask, events: mockEvents),
           ),
+          taskDeploymentsProvider('task-1').overrideWith(
+            (ref) async => DeploymentViewModel(
+              repoFullName: 'octocat/walkie-codie',
+              ref: 'copilot/poller',
+              prNumber: 42,
+              deployments: [
+                DeploymentItemModel(
+                  id: 'dep-42',
+                  environment: 'Preview',
+                  ref: 'copilot/poller',
+                  sha: '1234567abcdef',
+                  state: 'success',
+                  description: 'Deployed to Vercel Preview',
+                  previewUrl: 'https://pr-42-walkie.vercel.app',
+                  logUrl: 'https://vercel.com/octocat/logs/42',
+                  creator: 'vercel',
+                  createdAt: DateTime.parse('2026-12-02T00:01:00Z'),
+                  updatedAt: DateTime.parse('2026-12-02T00:02:00Z'),
+                ),
+              ],
+              checks: [
+                CheckRunItemModel(
+                  id: 'chk-1',
+                  name: 'ci / build-and-test',
+                  status: 'completed',
+                  conclusion: 'success',
+                  htmlUrl: 'https://github.com/octocat/walkie-codie/runs/1',
+                ),
+              ],
+            ),
+          ),
           taskDiffProvider('task-1').overrideWith(
             (ref) async => const TaskDiffModel(
               taskId: 'task-1',
@@ -214,6 +252,22 @@ void main() {
     expect(find.text('Approve & Merge'), findsOneWidget);
     expect(find.text('Follow-up'), findsOneWidget);
     expect(find.text('Cancel Task'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Deployments & Preview'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Deployments & Preview'), findsOneWidget);
+    expect(find.text('Preview • Ready'), findsOneWidget);
+    expect(find.text('Open Preview'), findsOneWidget);
+    expect(find.text('ci / build-and-test'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('PR #42: Implement Phase 3 poller'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
     expect(find.text('PR #42: Implement Phase 3 poller'), findsOneWidget);
     expect(find.text('apps/backend/src/poller.ts'), findsOneWidget);
 
@@ -372,7 +426,17 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Usage & Alerts'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('24 requests used'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('24 requests used'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Completed'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Completed'), findsOneWidget);
     expect(find.text('Awaiting Review'), findsOneWidget);
   });
@@ -632,5 +696,333 @@ void main() {
     expect(find.text('Request Changes (Follow-up)'), findsOneWidget);
     Navigator.of(tester.element(find.text('Request Changes (Follow-up)'))).pop();
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('PromptInputCard supports Ask Repo toggle, complexity chips, and Continue session picker', (
+    WidgetTester tester,
+  ) async {
+    final mockRepo = RepoModel(
+      id: 'repo-1',
+      userId: 'user-1',
+      githubRepoId: '991',
+      fullName: 'octocat/walkie-codie',
+      defaultBranch: 'main',
+      createdAt: DateTime.parse('2026-12-01T00:00:00Z'),
+    );
+    final openTask = TaskModel(
+      id: 'open-task-1',
+      repoId: 'repo-1',
+      userId: 'user-1',
+      provider: 'gemini_antigravity',
+      providerTaskId: 'agy_open_1',
+      status: TaskStatus.awaitingReview,
+      mode: 'edit',
+      effort: 'medium',
+      prompt: 'Fix login redirect',
+      repoFullName: 'octocat/walkie-codie',
+      createdAt: DateTime.parse('2026-12-03T00:00:00Z'),
+      updatedAt: DateTime.parse('2026-12-03T00:01:00Z'),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          credentialsProvider.overrideWith(
+            (ref) async => [
+              CredentialSummaryModel(
+                id: 'cred-1',
+                provider: 'github_copilot',
+                createdAt: DateTime.parse('2026-12-02T00:00:00Z'),
+              ),
+              CredentialSummaryModel(
+                id: 'cred-3',
+                provider: 'gemini_antigravity',
+                createdAt: DateTime.parse('2026-12-03T00:00:00Z'),
+              ),
+            ],
+          ),
+          tasksProvider.overrideWith((ref) async => [openTask]),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              padding: const EdgeInsets.all(16.0),
+              child: PromptInputCard(connectedRepos: [mockRepo]),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+
+    // Copilot hides Ask Repo; shows complexity chips & Target Session dropdown
+    expect(find.text('Edit Code'), findsOneWidget);
+    expect(find.text('Ask Repo'), findsNothing);
+    expect(find.text('Quick'), findsOneWidget);
+    expect(find.text('Standard'), findsOneWidget);
+    expect(find.text('Deep'), findsOneWidget);
+    expect(find.text('New Task & Branch'), findsOneWidget);
+
+    // Switch to Gemini -> Ask Repo appears & Ask button activates on tap
+    await tester.tap(find.text('Gemini'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ask Repo'), findsOneWidget);
+
+    await tester.tap(find.text('Ask Repo'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ask Gemini'), findsOneWidget);
+
+    // Switch Target Session to existing open PR -> forces edit continue mode
+    await tester.tap(find.text('New Task & Branch'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue: Fix login redirect').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Continue on Gemini'), findsOneWidget);
+  });
+
+  testWidgets('TaskDetailScreen renders Answer card for Ask Repo tasks cleanly', (
+    WidgetTester tester,
+  ) async {
+    final askTask = TaskModel(
+      id: 'task-ask-1',
+      repoId: 'repo-1',
+      userId: 'user-1',
+      provider: 'gemini_antigravity',
+      providerTaskId: 'agy_ask_99',
+      status: TaskStatus.completed,
+      mode: 'ask',
+      effort: 'low',
+      model: 'gemini-4-hydrogen-low',
+      prompt: 'Where is task routing defined?',
+      repoFullName: 'octocat/walkie-codie',
+      createdAt: DateTime.parse('2026-12-03T00:00:00Z'),
+      updatedAt: DateTime.parse('2026-12-03T00:01:00Z'),
+    );
+    final events = [
+      TaskEventModel(
+        id: 'evt-a1',
+        taskId: 'task-ask-1',
+        type: 'answer',
+        payload: {
+          'answer': 'Task routes are implemented in apps/backend/src/routes/tasks.routes.ts.',
+        },
+        createdAt: DateTime.parse('2026-12-03T00:01:00Z'),
+      ),
+    ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          taskWebSocketStreamProvider('task-ask-1').overrideWith(
+            (ref) => const Stream<Map<String, dynamic>>.empty(),
+          ),
+          taskDetailProvider('task-ask-1').overrideWith(
+            (ref) async => TaskDetailData(task: askTask, events: events),
+          ),
+        ],
+        child: const MaterialApp(
+          home: TaskDetailScreen(taskId: 'task-ask-1'),
+        ),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+    expect(find.text('Ask Repo'), findsOneWidget);
+    expect(find.text('Quick'), findsOneWidget);
+    expect(find.text('gemini-4-hydrogen-low'), findsOneWidget);
+    expect(find.text('Answer'), findsOneWidget);
+    expect(
+      find.text('Task routes are implemented in apps/backend/src/routes/tasks.routes.ts.'),
+      findsAtLeastNWidgets(1),
+    );
+    expect(find.text('Approve & Merge'), findsNothing);
+    expect(find.text('Follow-up'), findsNothing);
+  });
+
+  testWidgets('Approve & Merge PR dialog renders without horizontal overflow on narrow screens', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final prTask = TaskModel(
+      id: 'task-narrow-1',
+      repoId: 'repo-1',
+      userId: 'user-1',
+      provider: 'gemini_antigravity',
+      providerTaskId: 'agy_narrow_1',
+      status: TaskStatus.awaitingReview,
+      mode: 'edit',
+      effort: 'low',
+      prompt: 'Short task title',
+      prUrl: 'https://github.com/IT22202468/Very-Long-Repository-Name-Example/pull/12',
+      repoFullName: 'IT22202468/Very-Long-Repository-Name-Example',
+      createdAt: DateTime.parse('2026-12-08T00:00:00Z'),
+      updatedAt: DateTime.parse('2026-12-08T00:01:00Z'),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          taskWebSocketStreamProvider('task-narrow-1').overrideWith(
+            (ref) => const Stream<Map<String, dynamic>>.empty(),
+          ),
+          taskDetailProvider('task-narrow-1').overrideWith(
+            (ref) async => TaskDetailData(task: prTask, events: const []),
+          ),
+          taskDeploymentsProvider('task-narrow-1').overrideWith(
+            (ref) async => const DeploymentViewModel(
+              repoFullName: 'IT22202468/Very-Long-Repository-Name-Example',
+              ref: 'walkiecodie/agy_narrow_1',
+              prNumber: 12,
+              deployments: [],
+              checks: [],
+            ),
+          ),
+          taskDiffProvider('task-narrow-1').overrideWith(
+            (ref) async => const TaskDiffModel(
+              taskId: 'task-narrow-1',
+              prNumber: 12,
+              prTitle: 'Short PR',
+              prState: 'open',
+              merged: false,
+              prUrl: 'https://github.com/IT22202468/Very-Long-Repository-Name-Example/pull/12',
+              headRef: 'walkiecodie/agy_narrow_1',
+              baseRef: 'main',
+              totalAdditions: 1,
+              totalDeletions: 0,
+              changedFiles: 0,
+              files: [],
+            ),
+          ),
+        ],
+        child: const MaterialApp(home: TaskDetailScreen(taskId: 'task-narrow-1')),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Approve & Merge'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Approve & Merge PR'), findsOneWidget);
+    expect(find.text('Squash and merge'), findsOneWidget);
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('UsageScreen renders without overflow on narrow screens', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          usageProvider.overrideWith(
+            (ref) async => const UsageSummaryModel(
+              totalTasks: 12,
+              tasksThisMonth: 5,
+              tasksLast30Days: 8,
+              byStatus: [StatusUsageCountModel(status: 'awaiting_review', count: 4)],
+              byProvider: [
+                ProviderUsageCountModel(
+                  provider: 'gemini_antigravity',
+                  count: 7,
+                  inputTokens: 4500,
+                  outputTokens: 600,
+                  totalTokens: 5100,
+                ),
+                ProviderUsageCountModel(
+                  provider: 'claude_routine',
+                  count: 3,
+                  inputTokens: 1000,
+                  outputTokens: 500,
+                  totalTokens: 1500,
+                  costUsd: 0.012,
+                ),
+              ],
+              tokenUsage: TokenUsageSummaryModel(
+                inputTokens: 5500,
+                outputTokens: 1100,
+                cacheReadTokens: 300,
+                thinkingTokens: 45,
+                totalTokens: 6945,
+                estimatedCostUsd: 0.012,
+                tokensThisMonth: 6945,
+                tokensLast5Hours: 2400,
+              ),
+              copilotPremiumUsage: CopilotPremiumUsageModel(
+                available: true,
+                totalRequests: 42,
+                billedAmount: 0.0,
+                periodLabel: '2026-12',
+              ),
+              geminiQuota: GeminiQuotaStatusModel(
+                available: true,
+                planLabel: 'Gemini Models',
+                buckets: [
+                  QuotaBucketModel(
+                    id: 'gemini-weekly',
+                    name: 'Weekly Limit Remaining',
+                    window: 'weekly',
+                    remainingPercent: 81.0,
+                    resetAt: '2026-12-15T06:53:06Z',
+                  ),
+                ],
+              ),
+              claudeQuota: ClaudeQuotaStatusModel(
+                available: true,
+                subscriptionType: 'pro',
+                email: 'dev@example.com',
+                tokensLast5Hours: 1500,
+                tokensLast7Days: 3200,
+                costLast7DaysUsd: 0.012,
+              ),
+            ),
+          ),
+        ],
+        child: const MaterialApp(home: UsageScreen()),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+    expect(find.text('Usage & Alerts'), findsOneWidget);
+    expect(find.text('Tokens Spent'), findsOneWidget);
+    expect(find.text('6.9K tokens'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('Weekly Limit Remaining'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Gemini (Antigravity) Quota'), findsOneWidget);
+    expect(find.text('81% left'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('Claude Limits & Usage'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Pro'), findsOneWidget);
+    expect(find.text('5h Window: 1.5K tok'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('Copilot Premium Requests'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Copilot Premium Requests'), findsOneWidget);
+    expect(find.text('2026-12'), findsOneWidget);
   });
 }

@@ -146,8 +146,13 @@ export class TaskPoller {
 
       const statusChanged = result.status !== task.status;
       const prOpened = Boolean(result.prUrl && result.prUrl !== task.prUrl);
+      const tokensChanged = Boolean(
+        result.tokenUsage &&
+          (result.tokenUsage.totalTokens !== (task.tokenUsage?.totalTokens ?? 0) ||
+            result.tokenUsage.costUsd !== (task.tokenUsage?.costUsd ?? 0))
+      );
 
-      if (!statusChanged && !prOpened) {
+      if (!statusChanged && !prOpened && !tokensChanged) {
         return false;
       }
 
@@ -166,6 +171,20 @@ export class TaskPoller {
       }
 
       if (statusChanged) {
+        const answerEntries =
+          result.activityLog?.filter((entry) => entry.type === 'answer') ?? [];
+        const latestAnswer = answerEntries.at(-1);
+        if (latestAnswer) {
+          events.push({
+            type: 'answer',
+            payload: {
+              answer: latestAnswer.message,
+              message: latestAnswer.message,
+              ...(latestAnswer.data ?? {}),
+            },
+          });
+        }
+
         const errorEntries =
           result.activityLog?.filter((entry) => entry.type === 'error') ?? [];
         const latestMessage =
@@ -197,6 +216,7 @@ export class TaskPoller {
         taskId: task.id,
         status: result.status,
         prUrl: result.prUrl ?? task.prUrl ?? null,
+        ...(result.tokenUsage ? { tokenUsage: result.tokenUsage } : {}),
         events,
       });
 

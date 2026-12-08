@@ -168,11 +168,14 @@ class _ReposScreenState extends ConsumerState<ReposScreen> {
                                   color: Colors.grey[600],
                                 ),
                                 const SizedBox(width: 4),
-                                Text(
-                                  repo.defaultBranch,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: Colors.grey[600],
+                                Expanded(
+                                  child: Text(
+                                    repo.defaultBranch,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: Colors.grey[600],
+                                    ),
                                   ),
                                 ),
                               ],

@@ -1,15 +1,19 @@
 import os from 'node:os';
 import path from 'node:path';
 import type {
+  ClaudeQuotaStatus,
   ProviderCredentials,
   TaskActivityEvent,
   TaskStatus,
 } from '@walkie-codie/shared-types';
 import {
   LocalGitCliOrchestrator,
+  defaultCommandRunner,
   resolveCliBinary,
+  type CliRunStore,
   type CommandRunner,
 } from './local-git-cli.runner.js';
+import type { GitWorkspaceManager } from './git-workspace.manager.js';
 import type {
   AgentTaskProvider,
   CreateTaskInput,
@@ -27,6 +31,8 @@ export interface ClaudeRoutineProviderOptions {
   githubApiBaseUrl?: string;
   runner?: CommandRunner;
   fetchFn?: typeof fetch;
+  cliRunStore?: CliRunStore;
+  workspaceManager?: GitWorkspaceManager;
 }
 
 export type ParsedClaudeCredential =
@@ -353,9 +359,107 @@ interface ClaudeCliStreamEvent {
   type?: string;
   session_id?: string;
   result?: string;
+  total_cost_usd?: number;
+  usage?: {
+    input_tokens?: number;
+    output_tokens?: number;
+    cache_read_input_tokens?: number;
+    cache_creation_input_tokens?: number;
+  };
   message?: {
     content?: Array<{ type?: string; text?: string }>;
   };
+}
+
+let cachedClaudeAuth: {
+  data: Omit<ClaudeQuotaStatus, 'tokensLast5Hours' | 'tokensLast7Days' | 'costLast7DaysUsd'>;
+  expiresAt: number;
+} | null = null;
+
+/**
+ * Inspects local Claude Code CLI auth/plan status or credential mode for Usage & Alerts.
+ */
+export async function getClaudeQuotaAccountStatus(options: {
+  claudeBin?: string;
+  credentialSecret?: string;
+  runner?: CommandRunner;
+  bypassCache?: boolean;
+} = {}): Promise<
+  Omit<ClaudeQuotaStatus, 'tokensLast5Hours' | 'tokensLast7Days' | 'costLast7DaysUsd'>
+> {
+  if (options.credentialSecret) {
+    try {
+      const parsedCred = parseClaudeCredential(options.credentialSecret);
+      if (parsedCred.mode === 'managed_agents') {
+        return {
+          available: true,
+          authMethod: 'Anthropic API Key',
+          subscriptionType: 'api',
+          reason:
+            'Pay-per-token API key (no 5h/weekly cap). Showing WalkieCodie 5h & 7d token spend.',
+        };
+      }
+      if (parsedCred.mode === 'routine_trigger') {
+        return {
+          available: true,
+          authMethod: 'Claude Routine Webhook',
+          subscriptionType: 'routine',
+          reason:
+            'Remote Routine trigger; detailed usage appears in claude.ai/settings/usage.',
+        };
+      }
+    } catch {
+      // fall through to CLI status check
+    }
+  }
+
+  if (!options.runner && !options.bypassCache && cachedClaudeAuth && Date.now() < cachedClaudeAuth.expiresAt) {
+    return cachedClaudeAuth.data;
+  }
+
+  try {
+    const bin = options.claudeBin ?? (await resolveClaudeBinary());
+    const runner = options.runner ?? defaultCommandRunner();
+    const handle = runner.run(bin, ['auth', 'status'], {});
+    const timer = setTimeout(() => handle.cancel(), 5_000);
+    const res = await handle.result.finally(() => clearTimeout(timer));
+
+    if (res.exitCode !== 0 || !res.stdout.trim()) {
+      return {
+        available: false,
+        reason: (res.stderr || `claude auth status exited with ${res.exitCode}`).trim(),
+      };
+    }
+
+    const authJson = JSON.parse(res.stdout.trim()) as {
+      loggedIn?: boolean;
+      authMethod?: string;
+      subscriptionType?: string;
+      email?: string;
+      orgName?: string;
+    };
+
+    const result = {
+      available: Boolean(authJson.loggedIn),
+      authMethod: authJson.authMethod,
+      subscriptionType: authJson.subscriptionType,
+      email: authJson.email,
+      orgName: authJson.orgName,
+      reason: authJson.loggedIn
+        ? 'Anthropic CLI limits (5h rolling & weekly caps) cannot be queried non-interactively; showing subscription tier and WalkieCodie token spend.'
+        : 'Claude Code CLI is not logged in on the backend.',
+    };
+
+    if (!options.runner) {
+      cachedClaudeAuth = { data: result, expiresAt: Date.now() + 60_000 };
+    }
+    return result;
+  } catch (err) {
+    return {
+      available: false,
+      reason: err instanceof Error ? err.message : 'Unable to check Claude CLI auth status',
+    };
+  }
 }
 
 /**
@@ -388,7 +492,10 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
       apiBaseUrl: options.githubApiBaseUrl,
       fetchFn: options.fetchFn,
       runner: options.runner,
+      cliRunStore: options.cliRunStore,
+      workspaceManager: options.workspaceManager,
       adapter: {
+        providerId: 'claude_routine',
         label: 'Claude Code CLI',
         idPrefix: CLAUDE_CLI_ID_PREFIX,
         gitAuthorName: 'WalkieCodie (Claude)',
@@ -397,16 +504,24 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
           'Generated via **WalkieCodie** using **Claude Code CLI (Claude Max)**.',
         resolveBinary: () =>
           explicitClaudeBin ? Promise.resolve(explicitClaudeBin) : resolveClaudeBinary(),
-        buildArgs: ({ prompt, model, sessionId }) => [
+        buildArgs: ({ prompt, model, mode, sessionId }) => [
           '-p',
           prompt,
           '--output-format',
           'stream-json',
           '--verbose',
-          '--dangerously-skip-permissions',
+          ...(mode === 'ask'
+            ? [
+                '--permission-mode',
+                'plan',
+                '--tools',
+                'Read,Glob,Grep',
+                '--no-session-persistence',
+              ]
+            : ['--dangerously-skip-permissions']),
           '--disable-slash-commands',
           ...(model ? ['--model', model] : []),
-          ...(sessionId ? ['--resume', sessionId] : []),
+          ...(sessionId && mode !== 'ask' ? ['--resume', sessionId] : []),
         ],
         parseOutputLine: (line, state) => {
           try {
@@ -414,8 +529,26 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
             if (parsed.session_id && !state.sessionId) {
               state.sessionId = parsed.session_id;
             }
-            if (parsed.type === 'result' && typeof parsed.result === 'string') {
-              state.finalResponse = parsed.result.trim();
+            if (parsed.type === 'result') {
+              if (typeof parsed.result === 'string') {
+                state.finalResponse = parsed.result.trim();
+              }
+              if (parsed.usage || parsed.total_cost_usd !== undefined) {
+                const inputTokens = parsed.usage?.input_tokens ?? 0;
+                const outputTokens = parsed.usage?.output_tokens ?? 0;
+                const cacheReadTokens = parsed.usage?.cache_read_input_tokens ?? 0;
+                const cacheCreationTokens =
+                  parsed.usage?.cache_creation_input_tokens ?? 0;
+                const totalInput = inputTokens + cacheCreationTokens;
+                state.tokenUsage = {
+                  inputTokens: totalInput,
+                  outputTokens,
+                  cacheReadTokens,
+                  thinkingTokens: 0,
+                  totalTokens: totalInput + outputTokens + cacheReadTokens,
+                  costUsd: parsed.total_cost_usd ?? 0,
+                };
+              }
             } else if (parsed.type === 'assistant' && Array.isArray(parsed.message?.content)) {
               const texts = parsed.message.content
                 .map((b) => (typeof b.text === 'string' ? b.text.trim() : ''))
@@ -552,15 +685,31 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
 
   async createTask(input: CreateTaskInput): Promise<{ providerTaskId: string }> {
     const credential = parseClaudeCredential(input.userCredentials.token);
+    const mode = input.mode ?? 'edit';
+    const effort = input.effort ?? (mode === 'ask' ? 'low' : 'medium');
 
     if (credential.mode === 'claude_cli') {
+      const resolvedModel =
+        input.model?.trim() ||
+        (mode === 'ask' || effort === 'low'
+          ? 'haiku'
+          : effort === 'high'
+            ? 'opus'
+            : credential.model);
       return this.cliOrchestrator.startTask({
+        userId: input.userId,
         repoFullName: input.repoFullName,
         baseBranch: input.baseBranch,
         prompt: input.prompt,
         repoAccessToken: input.repoAccessToken,
-        model: credential.model,
+        model: resolvedModel,
+        mode,
+        effort,
       });
+    }
+
+    if (mode === 'ask') {
+      throw new Error('Ask Repo mode requires local Claude Code CLI mode.');
     }
 
     const { owner, repo } = parseRepoFullName(input.repoFullName);
@@ -643,6 +792,10 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
     };
   }
 
+  async reconcileInterruptedRuns(): Promise<number> {
+    return this.cliOrchestrator.reconcileInterruptedRuns();
+  }
+
   async getTaskStatus(
     providerTaskId: string,
     creds: ProviderCredentials
@@ -713,16 +866,25 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
   async sendFollowup(
     providerTaskId: string,
     prompt: string,
-    creds: ProviderCredentials
+    creds: ProviderCredentials,
+    repoAccessToken?: string
   ): Promise<void> {
     if (providerTaskId.startsWith(CLAUDE_CLI_ID_PREFIX)) {
-      this.cliOrchestrator.sendFollowup(providerTaskId, prompt);
+      await this.cliOrchestrator.sendFollowup(
+        providerTaskId,
+        prompt,
+        repoAccessToken
+      );
       return;
     }
 
     const credential = parseClaudeCredential(creds.token);
     if (credential.mode === 'claude_cli') {
-      this.cliOrchestrator.sendFollowup(providerTaskId, prompt);
+      await this.cliOrchestrator.sendFollowup(
+        providerTaskId,
+        prompt,
+        repoAccessToken
+      );
       return;
     }
     if (credential.mode === 'routine_trigger') {

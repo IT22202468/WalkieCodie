@@ -1,5 +1,8 @@
 import type { FastifyInstance, preHandlerHookHandler } from 'fastify';
-import { ConnectRepoInputSchema } from '@walkie-codie/shared-types';
+import {
+  ConnectRepoInputSchema,
+  type DeploymentViewResponse,
+} from '@walkie-codie/shared-types';
 import type { DataStore } from '../services/data-store.js';
 import type { GitHubService } from '../services/github-oauth.service.js';
 import { decryptSecret } from '../utils/crypto.js';
@@ -83,6 +86,51 @@ export async function registerReposRoutes(
       } catch (err) {
         request.log.error(err, 'Failed to list branches from GitHub');
         return reply.badGateway('Failed to fetch repository branches from GitHub');
+      }
+    }
+  );
+
+  app.get<{
+    Params: { owner: string; repo: string };
+    Querystring: { ref?: string };
+  }>(
+    '/repos/:owner/:repo/deployments',
+    { preHandler: deps.authenticate },
+    async (request, reply) => {
+      const userId = request.authUser?.userId;
+      if (!userId) {
+        return reply.unauthorized();
+      }
+
+      const githubToken = await resolveUserGithubToken(
+        deps.store,
+        userId,
+        deps.credentialEncryptionKey
+      );
+      if (!githubToken) {
+        return reply.unauthorized('GitHub login token missing; please sign in again');
+      }
+
+      const { owner, repo } = request.params;
+      try {
+        if (deps.githubService.getDeploymentView) {
+          return await deps.githubService.getDeploymentView({
+            accessToken: githubToken,
+            owner,
+            repo,
+            ref: request.query.ref,
+          });
+        }
+        return {
+          repoFullName: `${owner}/${repo}`,
+          ref: request.query.ref ?? null,
+          prNumber: null,
+          deployments: [],
+          checks: [],
+        } satisfies DeploymentViewResponse;
+      } catch (err) {
+        request.log.error(err, 'Failed to fetch repo deployments from GitHub');
+        return reply.badGateway('Failed to fetch repository deployments from GitHub');
       }
     }
   );

@@ -5,8 +5,11 @@ import {
   ApproveTaskInputSchema,
   CreateTaskInputSchema,
   FollowupTaskInputSchema,
+  type DeploymentViewResponse,
   type ProviderId,
   type TaskDiffResponse,
+  type TaskEffort,
+  type TaskMode,
   type TaskStatus,
 } from '@walkie-codie/shared-types';
 import type { DataStore, TaskDetailRecord } from '../services/data-store.js';
@@ -58,8 +61,29 @@ async function launchAndPersistTask(params: {
   prompt: string;
   providerId: ProviderId;
   baseBranch?: string;
+  mode?: TaskMode;
+  effort?: TaskEffort;
+  model?: string;
 }) {
-  const { deps, request, reply, userId, repoId, prompt, providerId, baseBranch } = params;
+  const {
+    deps,
+    request,
+    reply,
+    userId,
+    repoId,
+    prompt,
+    providerId,
+    baseBranch,
+    mode = 'edit',
+    effort = 'medium',
+    model,
+  } = params;
+
+  if (mode === 'ask' && providerId === 'github_copilot') {
+    return reply.badRequest(
+      'Ask Repo mode is supported with Claude and Gemini providers only.'
+    );
+  }
 
   if (deps.rateLimiter) {
     const limitResult = deps.rateLimiter.consume(userId);
@@ -102,6 +126,7 @@ async function launchAndPersistTask(params: {
       : undefined;
     const provider = deps.getProvider(providerId);
     const created = await provider.createTask({
+      userId,
       repoFullName: repo.fullName,
       baseBranch: resolvedBranch,
       prompt,
@@ -109,6 +134,9 @@ async function launchAndPersistTask(params: {
         provider: providerId,
         token,
       },
+      mode,
+      effort,
+      ...(model ? { model } : {}),
       ...(repoAccessToken ? { repoAccessToken } : {}),
     });
     providerTaskId = created.providerTaskId;
@@ -127,10 +155,99 @@ async function launchAndPersistTask(params: {
     status: 'queued',
     prompt,
     baseBranch: resolvedBranch,
+    mode,
+    effort,
+    model: model ?? null,
     repoFullName: repo.fullName,
   });
 
   return reply.code(201).send(saved);
+}
+
+async function continueExistingTask(params: {
+  deps: TasksRoutesDeps;
+  request: FastifyRequest;
+  reply: FastifyReply;
+  userId: string;
+  repoId: string;
+  continueTaskId: string;
+  prompt: string;
+}) {
+  const { deps, request, reply, userId, repoId, continueTaskId, prompt } = params;
+
+  const detail = await deps.store.findTaskDetailForUser(continueTaskId, userId);
+  if (!detail) {
+    return reply.notFound('Target task to continue was not found');
+  }
+  if (detail.task.repoId !== repoId) {
+    return reply.badRequest('Target task belongs to a different repository');
+  }
+  if (detail.task.mode === 'ask') {
+    return reply.badRequest(
+      'Read-only Ask Repo sessions do not persist a git branch to continue on.'
+    );
+  }
+  if (RETRYABLE_STATUSES.has(detail.task.status)) {
+    return reply.badRequest(
+      `Cannot continue a ${detail.task.status} task; use Retry or launch a new task instead.`
+    );
+  }
+
+  const encryptedProviderToken = await deps.store.getEncryptedUserCredential(
+    userId,
+    detail.task.provider
+  );
+  if (!encryptedProviderToken) {
+    return reply.badRequest(
+      `No credentials configured for ${detail.task.provider}. Connect your PAT/API key first.`
+    );
+  }
+
+  const token = decryptSecret(encryptedProviderToken, deps.credentialEncryptionKey);
+  const encryptedGithubToken =
+    detail.task.provider === 'github_copilot'
+      ? null
+      : await deps.store.getEncryptedGithubToken(userId);
+  const repoAccessToken = encryptedGithubToken
+    ? decryptSecret(encryptedGithubToken, deps.credentialEncryptionKey)
+    : undefined;
+  const provider = deps.getProvider(detail.task.provider);
+
+  try {
+    await provider.sendFollowup(
+      detail.task.providerTaskId,
+      prompt,
+      {
+        provider: detail.task.provider,
+        token,
+      },
+      repoAccessToken
+    );
+  } catch (err) {
+    request.log.error(err, 'Failed to continue existing task');
+    const message =
+      err instanceof Error ? err.message : 'Failed to continue existing task on provider';
+    return reply.badGateway(message);
+  }
+
+  const updated = await deps.store.applyTaskAction({
+    taskId: detail.task.id,
+    userId,
+    status: 'in_progress',
+    prompt,
+    eventType: 'followup',
+    eventPayload: {
+      prompt,
+      prUrl: detail.task.prUrl,
+      continuedFromComposer: true,
+    },
+  });
+
+  if (updated) {
+    deps.streamHub.publishTaskUpdate(updated.task, updated.events.slice(-1));
+  }
+
+  return reply.code(200).send(updated?.task ?? detail.task);
 }
 
 async function loadOwnedTask(
@@ -222,7 +339,29 @@ export async function registerTasksRoutes(
       return reply.badRequest(parsed.error.issues[0]?.message ?? 'Invalid task payload');
     }
 
-    const { repoId, prompt, provider: providerId, baseBranch } = parsed.data;
+    const {
+      repoId,
+      prompt,
+      provider: providerId,
+      baseBranch,
+      mode,
+      effort,
+      model,
+      continueTaskId,
+    } = parsed.data;
+
+    if (continueTaskId) {
+      return continueExistingTask({
+        deps,
+        request,
+        reply,
+        userId,
+        repoId,
+        continueTaskId,
+        prompt,
+      });
+    }
+
     return launchAndPersistTask({
       deps,
       request,
@@ -232,6 +371,9 @@ export async function registerTasksRoutes(
       prompt,
       providerId,
       baseBranch,
+      mode,
+      effort,
+      model,
     });
   });
 
@@ -264,6 +406,9 @@ export async function registerTasksRoutes(
         prompt: detail.task.prompt,
         providerId: detail.task.provider,
         baseBranch,
+        mode: detail.task.mode,
+        effort: detail.task.effort,
+        model: detail.task.model ?? undefined,
       });
     }
   );
@@ -348,6 +493,86 @@ export async function registerTasksRoutes(
     }
   );
 
+  app.get<{ Params: { id: string } }>(
+    '/tasks/:id/deployments',
+    { preHandler: deps.authenticate },
+    async (request, reply): Promise<DeploymentViewResponse | unknown> => {
+      const ctx = await loadOwnedTask(request, reply, deps.store);
+      if (!ctx) return;
+
+      const { userId, detail } = ctx;
+      if (detail.task.mode === 'ask') {
+        return reply.badRequest('Read-only Ask Repo tasks do not produce deployments');
+      }
+
+      const githubToken = await resolveGitHubToken(
+        deps.store,
+        userId,
+        detail.task.provider,
+        deps.credentialEncryptionKey
+      );
+      if (!githubToken) {
+        return reply.unauthorized('GitHub access token missing; please sign in again');
+      }
+
+      const parsedPr = detail.task.prUrl ? parsePullRequestUrl(detail.task.prUrl) : null;
+      let owner = parsedPr?.owner;
+      let repo = parsedPr?.repo;
+      let ref: string | undefined;
+
+      if (!owner || !repo) {
+        const connectedRepo = await deps.store.findRepoByIdForUser(
+          detail.task.repoId,
+          userId
+        );
+        const fullName = detail.task.repoFullName ?? connectedRepo?.fullName;
+        if (fullName) {
+          const [rawOwner, rawRepo] = fullName.split('/');
+          if (rawOwner && rawRepo) {
+            owner = rawOwner.trim();
+            repo = rawRepo.trim();
+          }
+        }
+        const submitEvent = detail.events.find((e) => e.type === 'prompt_submitted');
+        if (typeof submitEvent?.payload?.baseBranch === 'string') {
+          ref = submitEvent.payload.baseBranch;
+        } else if (connectedRepo?.defaultBranch) {
+          ref = connectedRepo.defaultBranch;
+        }
+      }
+
+      if (!owner || !repo) {
+        return reply.badRequest('Unable to determine repository for this task');
+      }
+
+      try {
+        if (deps.githubService.getDeploymentView) {
+          return await deps.githubService.getDeploymentView({
+            accessToken: githubToken,
+            owner,
+            repo,
+            ref,
+            pullNumber: parsedPr?.pullNumber,
+          });
+        }
+        return {
+          repoFullName: `${owner}/${repo}`,
+          ref: ref ?? null,
+          prNumber: parsedPr?.pullNumber ?? null,
+          deployments: [],
+          checks: [],
+        } satisfies DeploymentViewResponse;
+      } catch (err) {
+        request.log.error(err, 'Failed to fetch deployment status from GitHub');
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Failed to fetch deployment status from GitHub';
+        return reply.badGateway(message);
+      }
+    }
+  );
+
   app.post<{ Params: { id: string } }>(
     '/tasks/:id/followup',
     { preHandler: deps.authenticate },
@@ -356,6 +581,11 @@ export async function registerTasksRoutes(
       if (!ctx) return;
 
       const { userId, detail } = ctx;
+      if (detail.task.mode === 'ask') {
+        return reply.badRequest(
+          'Read-only Ask Repo tasks do not support follow-up code edits'
+        );
+      }
       if (TERMINAL_STATUSES.has(detail.task.status)) {
         return reply.badRequest(`Cannot send follow-up for a ${detail.task.status} task`);
       }
@@ -378,13 +608,25 @@ export async function registerTasksRoutes(
       }
 
       const token = decryptSecret(encryptedProviderToken, deps.credentialEncryptionKey);
+      const encryptedGithubToken =
+        detail.task.provider === 'github_copilot'
+          ? null
+          : await deps.store.getEncryptedGithubToken(userId);
+      const repoAccessToken = encryptedGithubToken
+        ? decryptSecret(encryptedGithubToken, deps.credentialEncryptionKey)
+        : undefined;
       const provider = deps.getProvider(detail.task.provider);
 
       try {
-        await provider.sendFollowup(detail.task.providerTaskId, parsed.data.prompt, {
-          provider: detail.task.provider,
-          token,
-        });
+        await provider.sendFollowup(
+          detail.task.providerTaskId,
+          parsed.data.prompt,
+          {
+            provider: detail.task.provider,
+            token,
+          },
+          repoAccessToken
+        );
       } catch (err) {
         request.log.error(err, 'Failed to send task follow-up');
         const message =

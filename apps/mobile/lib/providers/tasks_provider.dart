@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/websocket/websocket_service.dart';
+import '../models/deployment_model.dart';
 import '../models/diff_model.dart';
 import '../models/task_event_model.dart';
 import '../models/task_model.dart';
@@ -39,6 +40,22 @@ final taskDiffProvider =
   return client.getTaskDiff(taskId);
 });
 
+final taskDeploymentsProvider =
+    FutureProvider.family<DeploymentViewModel, String>((ref, taskId) async {
+  final client = ref.watch(apiClientProvider);
+  return client.getTaskDeployments(taskId);
+});
+
+final repoDeploymentsProvider = FutureProvider.family<DeploymentViewModel,
+    ({String fullName, String? ref})>((ref, args) async {
+  final parts = args.fullName.split('/');
+  if (parts.length != 2) {
+    throw Exception('Invalid repository fullName: ${args.fullName}');
+  }
+  final client = ref.watch(apiClientProvider);
+  return client.getRepoDeployments(parts[0], parts[1], ref: args.ref);
+});
+
 final taskWebSocketStreamProvider =
     StreamProvider.autoDispose.family<Map<String, dynamic>, String>((ref, taskId) async* {
   final storage = ref.watch(secureStorageProvider);
@@ -72,6 +89,10 @@ class CreateTaskNotifier extends Notifier<CreateTaskState> {
     required String prompt,
     String provider = 'github_copilot',
     String? baseBranch,
+    String mode = 'edit',
+    String effort = 'medium',
+    String? model,
+    String? continueTaskId,
   }) async {
     state = const CreateTaskState(isSubmitting: true);
     try {
@@ -81,8 +102,15 @@ class CreateTaskNotifier extends Notifier<CreateTaskState> {
         prompt: prompt.trim(),
         provider: provider,
         baseBranch: baseBranch,
+        mode: mode,
+        effort: effort,
+        model: model,
+        continueTaskId: continueTaskId,
       );
       ref.invalidate(tasksProvider);
+      if (continueTaskId != null && continueTaskId.isNotEmpty) {
+        ref.invalidate(taskDetailProvider(continueTaskId));
+      }
       state = const CreateTaskState(isSubmitting: false);
       return created;
     } on DioException catch (err) {

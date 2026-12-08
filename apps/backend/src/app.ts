@@ -3,7 +3,11 @@ import cors from '@fastify/cors';
 import sensible from '@fastify/sensible';
 import websocket from '@fastify/websocket';
 import { createDbClient } from '@walkie-codie/db';
-import { getProvider, type AgentTaskProvider } from '@walkie-codie/providers';
+import {
+  createProviderResolver,
+  type AgentTaskProvider,
+  type CliRunStore,
+} from '@walkie-codie/providers';
 import type { HealthCheckResponse, ProviderId } from '@walkie-codie/shared-types';
 import { env } from './config/env.js';
 import { createAuthPreHandler } from './middleware/auth.js';
@@ -15,7 +19,10 @@ import {
 import { registerDevicesRoutes } from './routes/devices.routes.js';
 import { registerReposRoutes } from './routes/repos.routes.js';
 import { registerTasksRoutes } from './routes/tasks.routes.js';
-import { registerUsageRoutes } from './routes/usage.routes.js';
+import {
+  registerUsageRoutes,
+  type ProviderQuotaFetcher,
+} from './routes/usage.routes.js';
 import { DrizzleDataStore, type DataStore } from './services/data-store.js';
 import {
   OctokitGitHubService,
@@ -37,6 +44,7 @@ export interface BuildAppOptions {
   store?: DataStore;
   githubService?: GitHubService;
   getProvider?: (id: ProviderId) => AgentTaskProvider;
+  fetchProviderQuotas?: ProviderQuotaFetcher;
   validateCredential?: CredentialValidator;
   pushSender?: PushSender;
   enablePoller?: boolean;
@@ -100,7 +108,13 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     options.store ??
     new DrizzleDataStore(createDbClient(options.config?.databaseUrl ?? env.DATABASE_URL));
   const githubService = options.githubService ?? new OctokitGitHubService();
-  const resolveProvider = options.getProvider ?? getProvider;
+  const cliRunStore: CliRunStore | undefined =
+    'saveRun' in store && typeof store.saveRun === 'function'
+      ? (store as CliRunStore)
+      : undefined;
+  const defaultResolver = createProviderResolver({ cliRunStore });
+  const resolveProvider =
+    options.getProvider ?? ((id: ProviderId) => defaultResolver.getProvider(id));
   const authenticate = createAuthPreHandler(jwtSecret);
 
   const pushSender =
@@ -186,7 +200,16 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     githubService,
     authenticate,
     credentialEncryptionKey,
+    fetchProviderQuotas: options.fetchProviderQuotas,
   });
+
+  if (cliRunStore && !options.getProvider && env.NODE_ENV !== 'test') {
+    try {
+      await defaultResolver.reconcileInterruptedRuns();
+    } catch (err) {
+      app.log.warn({ err }, 'Failed to reconcile interrupted CLI runs');
+    }
+  }
 
   const shouldEnablePoller = options.enablePoller ?? env.NODE_ENV !== 'test';
   if (shouldEnablePoller) {

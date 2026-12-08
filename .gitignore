@@ -98,3 +98,5 @@ apps/mobile/ios/**/*.moved-aside
 *.njsproj
 *.sln
 *.sw?
+
+AGENTS.md

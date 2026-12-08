@@ -85,35 +85,46 @@ class _DiffViewerState extends State<DiffViewer> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Text(
-                      '${diff.changedFiles} ${diff.changedFiles == 1 ? 'file' : 'files'}',
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    const SizedBox(width: 12),
-                    Text(
-                      '+${diff.totalAdditions}',
-                      style: const TextStyle(
-                        color: Colors.green,
-                        fontWeight: FontWeight.bold,
+                SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    spacing: 10,
+                    runSpacing: 4,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '${diff.changedFiles} ${diff.changedFiles == 1 ? 'file' : 'files'}',
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(width: 12),
+                          Text(
+                            '+${diff.totalAdditions}',
+                            style: const TextStyle(
+                              color: Colors.green,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '-${diff.totalDeletions}',
+                            style: const TextStyle(
+                              color: Colors.red,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '-${diff.totalDeletions}',
-                      style: const TextStyle(
-                        color: Colors.red,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const Spacer(),
-                    if (diff.files.isNotEmpty)
-                      TextButton(
-                        onPressed: _toggleAll,
-                        child: Text(allExpanded ? 'Collapse all' : 'Expand all'),
-                      ),
-                  ],
+                      if (diff.files.isNotEmpty)
+                        TextButton(
+                          onPressed: _toggleAll,
+                          child: Text(allExpanded ? 'Collapse all' : 'Expand all'),
+                        ),
+                    ],
+                  ),
                 ),
               ],
             ),

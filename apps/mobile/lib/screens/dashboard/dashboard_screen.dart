@@ -6,6 +6,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/credentials_provider.dart';
 import '../../providers/repos_provider.dart';
 import '../../providers/tasks_provider.dart';
+import '../../widgets/deployment_status_card.dart';
 import '../../widgets/prompt_input.dart';
 import '../../widgets/provider_badge.dart';
 import '../../widgets/state_views.dart';
@@ -208,12 +209,15 @@ class DashboardScreen extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          'Repositories',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        const Expanded(
+                          child: Text(
+                            'Repositories',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          ),
                         ),
+                        const SizedBox(width: 8),
                         FilledButton.tonalIcon(
                           onPressed: () => context.push('/repos'),
                           icon: const Icon(Icons.add, size: 18),
@@ -244,6 +248,15 @@ class DashboardScreen extends ConsumerWidget {
                                 style: const TextStyle(fontWeight: FontWeight.w600),
                               ),
                               subtitle: Text('Base branch: ${repo.defaultBranch}'),
+                              trailing: IconButton(
+                                icon: const Icon(Icons.rocket_launch_outlined),
+                                tooltip: 'View Deployments',
+                                onPressed: () => _showRepoDeploymentsSheet(
+                                  context,
+                                  repo.fullName,
+                                  repo.defaultBranch,
+                                ),
+                              ),
                               onTap: () =>
                                   ref.read(selectedRepoProvider.notifier).select(repo),
                             );
@@ -430,6 +443,33 @@ class DashboardScreen extends ConsumerWidget {
               onTap: () => context.push('/connect-gemini'),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  void _showRepoDeploymentsSheet(
+    BuildContext context,
+    String fullName,
+    String defaultBranch,
+  ) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+        child: Consumer(
+          builder: (sheetContext, sheetRef, _) {
+            final args = (fullName: fullName, ref: defaultBranch);
+            return SingleChildScrollView(
+              child: DeploymentStatusCard(
+                title: '$fullName ($defaultBranch)',
+                deploymentAsync: sheetRef.watch(repoDeploymentsProvider(args)),
+                onRefresh: () =>
+                    sheetRef.invalidate(repoDeploymentsProvider(args)),
+              ),
+            );
+          },
         ),
       ),
     );

@@ -299,6 +299,7 @@ class _ConnectClaudeScreenState extends ConsumerState<ConnectClaudeScreen> {
                 ] else
                   DropdownButtonFormField<String>(
                     initialValue: _selectedCliModel,
+                    isExpanded: true,
                     decoration: InputDecoration(
                       labelText: 'Claude Max CLI Model',
                       border: OutlineInputBorder(
@@ -309,7 +310,10 @@ class _ConnectClaudeScreenState extends ConsumerState<ConnectClaudeScreen> {
                         .map(
                           (m) => DropdownMenuItem<String>(
                             value: m.id,
-                            child: Text(m.label),
+                            child: Text(
+                              m.label,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         )
                         .toList(),

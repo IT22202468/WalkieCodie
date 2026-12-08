@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import '../../models/credential_model.dart';
+import '../../models/deployment_model.dart';
 import '../../models/diff_model.dart';
 import '../../models/github_repo_model.dart';
 import '../../models/repo_model.dart';
@@ -178,6 +179,10 @@ class ApiClient {
     required String prompt,
     String provider = 'github_copilot',
     String? baseBranch,
+    String mode = 'edit',
+    String effort = 'medium',
+    String? model,
+    String? continueTaskId,
   }) async {
     final response = await dio.post(
       '/tasks',
@@ -186,6 +191,11 @@ class ApiClient {
         'prompt': prompt,
         'provider': provider,
         if (baseBranch != null && baseBranch.isNotEmpty) 'baseBranch': baseBranch,
+        'mode': mode,
+        'effort': effort,
+        if (model != null && model.isNotEmpty) 'model': model,
+        if (continueTaskId != null && continueTaskId.isNotEmpty)
+          'continueTaskId': continueTaskId,
       },
     );
     return TaskModel.fromJson(response.data as Map<String, dynamic>);
@@ -194,6 +204,25 @@ class ApiClient {
   Future<TaskDiffModel> getTaskDiff(String taskId) async {
     final response = await dio.get('/tasks/$taskId/diff');
     return TaskDiffModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<DeploymentViewModel> getTaskDeployments(String taskId) async {
+    final response = await dio.get('/tasks/$taskId/deployments');
+    return DeploymentViewModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<DeploymentViewModel> getRepoDeployments(
+    String owner,
+    String repo, {
+    String? ref,
+  }) async {
+    final response = await dio.get(
+      '/repos/$owner/$repo/deployments',
+      queryParameters: {
+        if (ref != null && ref.isNotEmpty) 'ref': ref,
+      },
+    );
+    return DeploymentViewModel.fromJson(response.data as Map<String, dynamic>);
   }
 
   Future<({TaskModel task, List<TaskEventModel> events})> sendTaskFollowup(
