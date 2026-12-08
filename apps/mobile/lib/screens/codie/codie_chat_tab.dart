@@ -890,10 +890,24 @@ class _InlineInboxDraftCard extends StatelessWidget {
               if (!matched.isSent)
                 FilledButton.icon(
                   onPressed: () async {
+                    if (matched!.channel == 'whatsapp') {
+                      final sent = await showApproveAndReplyWhatsAppDialog(
+                        context,
+                        ref,
+                        matched,
+                      );
+                      if (sent != null && context.mounted) {
+                        showAppSnackBar(
+                          context,
+                          'Sent WhatsApp reply to ${sent.sender}.',
+                        );
+                      }
+                      return;
+                    }
                     final sent = await showApproveAndSendEmailDialog(
                       context,
                       ref,
-                      matched!,
+                      matched,
                     );
                     if (sent != null && context.mounted) {
                       showAppSnackBar(
@@ -902,13 +916,22 @@ class _InlineInboxDraftCard extends StatelessWidget {
                       );
                     }
                   },
-                  icon: const Icon(Icons.send, size: 16),
-                  label: const Text('Approve & Send'),
+                  icon: Icon(
+                    matched.channel == 'whatsapp' ? Icons.reply : Icons.send,
+                    size: 16,
+                  ),
+                  label: Text(
+                    matched.channel == 'whatsapp'
+                        ? 'Approve & Reply'
+                        : 'Approve & Send',
+                  ),
                 )
               else
-                const Text(
-                  'Email sent',
-                  style: TextStyle(
+                Text(
+                  matched.channel == 'whatsapp'
+                      ? 'WhatsApp reply sent'
+                      : 'Email sent',
+                  style: const TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
                     color: Colors.green,

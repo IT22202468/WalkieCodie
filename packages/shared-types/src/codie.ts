@@ -219,7 +219,14 @@ export type InboxChannel = z.infer<typeof InboxChannelSchema>;
 export const InboxPrioritySchema = z.enum(['urgent', 'normal', 'low']);
 export type InboxPriority = z.infer<typeof InboxPrioritySchema>;
 
-export const InboxStatusSchema = z.enum(['unread', 'read', 'drafted', 'sent', 'archived']);
+export const InboxStatusSchema = z.enum([
+  'unread',
+  'read',
+  'drafted',
+  'needs_input',
+  'sent',
+  'archived',
+]);
 export type InboxStatus = z.infer<typeof InboxStatusSchema>;
 
 export const InboxItemSchema = z.object({
@@ -318,6 +325,40 @@ export const ApproveInboxReplyInputSchema = z.object({
   }),
 });
 export type ApproveInboxReplyInput = z.infer<typeof ApproveInboxReplyInputSchema>;
+
+// Phase 14: WhatsApp Notification Ingestion & Catch-up Digest
+export const IngestNotificationInputSchema = z.object({
+  packageName: z.string().trim().min(1).max(120).default('com.whatsapp'),
+  externalId: z.string().trim().max(240).optional(),
+  sender: z.string().trim().min(1, 'Sender name is required').max(200),
+  conversationTitle: z.string().trim().max(240).optional(),
+  messageText: z.string().trim().min(1, 'Message text is required').max(4000),
+  receivedAt: z.string().datetime().optional(),
+  provider: ProviderIdSchema.optional(),
+  model: ModelIdSchema.optional(),
+});
+export type IngestNotificationInput = z.infer<typeof IngestNotificationInputSchema>;
+
+// Autonomous WhatsApp auto-reply configuration (per allowlisted contact/group)
+export const AutomationSettingsSchema = z.object({
+  whatsappAutoReplyEnabled: z.boolean().default(false),
+  allowedSenders: z.array(z.string().trim().min(1).max(160)).max(100).default([]),
+  confidenceThreshold: z.number().min(0.5).max(1.0).default(0.85),
+  cooldownMinutes: z.number().int().min(1).max(1440).default(5),
+});
+export type AutomationSettings = z.infer<typeof AutomationSettingsSchema>;
+
+export const UpdateAutomationSettingsInputSchema = AutomationSettingsSchema.partial();
+export type UpdateAutomationSettingsInput = z.infer<
+  typeof UpdateAutomationSettingsInputSchema
+>;
+
+export const WhatsAppAutoReplyDecisionSchema = z.enum([
+  'auto_reply',
+  'ask_user',
+  'manual_only',
+]);
+export type WhatsAppAutoReplyDecision = z.infer<typeof WhatsAppAutoReplyDecisionSchema>;
 
 export const AssistantChatResponseSchema = z.object({
   userMessage: AssistantMessageSchema,

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/notifications/whatsapp_listener_bridge.dart';
 import '../models/codie_models.dart';
 import 'api_provider.dart';
 import 'auth_provider.dart';
@@ -468,3 +469,144 @@ class InboxActions {
 }
 
 final inboxActionsProvider = Provider<InboxActions>((ref) => InboxActions(ref));
+
+final whatsappBridgeProvider = Provider<WhatsAppListenerBridge>((ref) {
+  return WhatsAppListenerBridge();
+});
+
+final whatsappAccessGrantedProvider = FutureProvider.autoDispose<bool>((ref) async {
+  final bridge = ref.watch(whatsappBridgeProvider);
+  return bridge.isPermissionGranted();
+});
+
+final automationSettingsProvider =
+    FutureProvider.autoDispose<AutomationSettingsModel>((ref) async {
+  final client = ref.watch(apiClientProvider);
+  final settings = await client.getAutomationSettings();
+  final storage = ref.read(secureStorageProvider);
+  final token = await storage.getToken();
+  await ref.read(whatsappBridgeProvider).syncBridgeConfig(
+        baseUrl: client.dio.options.baseUrl,
+        authToken: token,
+        autoReplyEnabled: settings.whatsappAutoReplyEnabled,
+      );
+  return settings;
+});
+
+class WhatsAppActions {
+  final Ref _ref;
+  WhatsAppActions(this._ref);
+
+  Future<bool> openSettings() async {
+    final bridge = _ref.read(whatsappBridgeProvider);
+    return bridge.openNotificationAccessSettings();
+  }
+
+  Future<void> syncNativeBridgeConfig({bool? autoReplyEnabled}) async {
+    final client = _ref.read(apiClientProvider);
+    final storage = _ref.read(secureStorageProvider);
+    final token = await storage.getToken();
+    await _ref.read(whatsappBridgeProvider).syncBridgeConfig(
+          baseUrl: client.dio.options.baseUrl,
+          authToken: token,
+          autoReplyEnabled: autoReplyEnabled,
+        );
+  }
+
+  Future<AutomationSettingsModel> saveAutomationSettings({
+    bool? whatsappAutoReplyEnabled,
+    List<String>? allowedSenders,
+    double? confidenceThreshold,
+    int? cooldownMinutes,
+  }) async {
+    final client = _ref.read(apiClientProvider);
+    final updated = await client.updateAutomationSettings(
+      whatsappAutoReplyEnabled: whatsappAutoReplyEnabled,
+      allowedSenders: allowedSenders,
+      confidenceThreshold: confidenceThreshold,
+      cooldownMinutes: cooldownMinutes,
+    );
+    await syncNativeBridgeConfig(
+      autoReplyEnabled: updated.whatsappAutoReplyEnabled,
+    );
+    _ref.invalidate(automationSettingsProvider);
+    return updated;
+  }
+
+  Future<int> syncPendingAndroidNotifications() async {
+    final bridge = _ref.read(whatsappBridgeProvider);
+    final pending = await bridge.drainPendingMessages();
+    if (pending.isEmpty) return 0;
+
+    final client = _ref.read(apiClientProvider);
+    final pref = _ref.read(chatAiPreferenceProvider);
+    var ingested = 0;
+    for (final msg in pending) {
+      final created = await client.ingestWhatsAppNotification(
+        packageName: msg.packageName,
+        externalId: msg.externalId,
+        sender: msg.sender,
+        conversationTitle: msg.conversationTitle,
+        messageText: msg.messageText,
+        receivedAt: msg.receivedAt,
+        provider: pref.provider,
+        model: pref.model,
+      );
+      if (created != null) ingested += 1;
+    }
+    _ref.invalidate(inboxDigestProvider);
+    return ingested;
+  }
+
+  Future<InboxItemModel?> ingestNotification(
+    CapturedWhatsAppNotification notification,
+  ) async {
+    final client = _ref.read(apiClientProvider);
+    final pref = _ref.read(chatAiPreferenceProvider);
+    final created = await client.ingestWhatsAppNotification(
+      packageName: notification.packageName,
+      externalId: notification.externalId,
+      sender: notification.sender,
+      conversationTitle: notification.conversationTitle,
+      messageText: notification.messageText,
+      receivedAt: notification.receivedAt,
+      provider: pref.provider,
+      model: pref.model,
+    );
+    _ref.invalidate(inboxDigestProvider);
+    return created;
+  }
+
+  Future<({bool sentDirect, InboxItemModel? item, String? reason})>
+      approveAndSendWhatsAppReply(
+    InboxItemModel item, {
+    required String replyText,
+  }) async {
+    final cleanReply = replyText.trim();
+    final bridge = _ref.read(whatsappBridgeProvider);
+    final result = await bridge.sendDirectReply(
+      externalId: item.externalId,
+      sender: item.sender,
+      replyText: cleanReply,
+    );
+
+    if (result.sent) {
+      final client = _ref.read(apiClientProvider);
+      final updated = await client.markInboxWhatsAppSent(
+        item.id,
+        draftReply: cleanReply,
+      );
+      _ref.invalidate(inboxDigestProvider);
+      return (sentDirect: true, item: updated, reason: null);
+    }
+
+    return (
+      sentDirect: false,
+      item: null,
+      reason: result.reason ?? 'NO_ACTIVE_NOTIFICATION',
+    );
+  }
+}
+
+final whatsappActionsProvider =
+    Provider<WhatsAppActions>((ref) => WhatsAppActions(ref));

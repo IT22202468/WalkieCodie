@@ -25,7 +25,10 @@ import type {
   UpdateReminderInput,
 } from '@walkie-codie/shared-types';
 
-export type ConnectorProvider = 'gmail_oauth' | 'google_calendar_ics';
+export type ConnectorProvider =
+  | 'gmail_oauth'
+  | 'google_calendar_ics'
+  | 'automation_settings';
 
 export interface UpsertInboxItemInput {
   userId: string;

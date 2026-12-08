@@ -24,6 +24,7 @@ import type {
   Reminder,
   Repo,
   Task,
+  UpdateInboxDraftInput,
 } from '@walkie-codie/shared-types';
 import { decryptSecret } from '../utils/crypto.js';
 import type { AssistantDataStore } from './codie-store.js';
@@ -96,6 +97,11 @@ export interface InboxToolHandler {
     opts?: { maxEmails?: number; provider?: ProviderId; model?: string }
   ): Promise<{ syncedCount: number; items: InboxItem[] }>;
   draftNewEmail(userId: string, input: DraftEmailInput): Promise<InboxItem>;
+  updateDraft(
+    userId: string,
+    itemId: string,
+    input: UpdateInboxDraftInput
+  ): Promise<InboxItem | null>;
 }
 
 export interface CalendarToolHandler {
@@ -318,10 +324,11 @@ function isDocumentOrFileRequest(message: string): boolean {
 
 function isInboxOrCalendarRequest(message: string): boolean {
   return (
-    /\b(check|sync|read|summarize|show|any|unread|list|what'?s\s+(on|in))\b.*\b(email|emails|gmail|inbox|calendar|schedule|events|meetings|agenda)\b/i.test(
+    /\b(check|sync|read|summarize|show|any|unread|list|what'?s\s+(on|in))\b.*\b(email|emails|gmail|inbox|whatsapp|messages|calendar|schedule|events|meetings|agenda)\b/i.test(
       message
     ) ||
-    /\b(write|draft|compose|prepare|reply|send)\b.*\b(email|mail)\b/i.test(message)
+    /\b(whatsapp|busy\s+digest|catch\s+up)\b/i.test(message) ||
+    /\b(write|draft|compose|prepare|reply|send)\b.*\b(email|mail|whatsapp)\b/i.test(message)
   );
 }
 
@@ -336,7 +343,7 @@ function isCompoundRequest(message: string): boolean {
   if (/\b(diagram|flowchart|doc|documentation|readme)\b/.test(lower)) matchedDomains += 1;
   if (/\b(remind|reminder|schedule|alarm)\b/.test(lower)) matchedDomains += 1;
   if (/\b(remember|memory|note)\b/.test(lower)) matchedDomains += 1;
-  if (/\b(email|inbox|gmail|calendar|meeting|events)\b/.test(lower)) matchedDomains += 1;
+  if (/\b(email|inbox|gmail|whatsapp|messages|calendar|meeting|events)\b/.test(lower)) matchedDomains += 1;
   if (/\b(fix|implement|refactor|pr|branch|repo)\b/.test(lower)) matchedDomains += 1;
 
   return matchedDomains >= 2;
@@ -880,14 +887,16 @@ export class CodieAssistantService {
         '- create_reminder: {"title": string, "dueAtIso"?: string, "offsetMinutes"?: number, "recurrenceRule"?: "daily"|"weekly"}',
         '- save_memory: {"content": string, "category"?: "preference"|"plan"|"contact"|"project"}',
         '- get_inbox_digest: {}',
+        '- get_whatsapp_messages: {"sender"?: string, "limit"?: number}',
         '- sync_inbox: {}',
         '- draft_email: {"recipientEmail": string, "recipientName"?: string, "subject": string, "instruction": string}',
+        '- draft_whatsapp_reply: {"sender"?: string, "inboxItemId"?: string, "instruction": string}',
         '- get_calendar: {}',
         '- create_coding_task: {"prompt": string, "repoId"?: string}',
         '- get_briefing: {}',
         '- final_answer: {"message": string}',
         '',
-        'NOTE: Never send emails automatically. draft_email always prepares a draft requiring explicit user confirmation.',
+        'NOTE: Never auto-send emails or WhatsApp messages. draft_email and draft_whatsapp_reply always prepare a draft requiring explicit user confirmation.',
         '',
         `User Files (${files.length}): ${JSON.stringify(files.slice(0, 12).map((f) => ({ id: f.id, name: f.name, category: f.category, version: f.version })))}`,
         `Connected Repos: ${JSON.stringify(repos.slice(0, 8).map((r) => ({ id: r.id, fullName: r.fullName })))}`,
@@ -1016,6 +1025,50 @@ export class CodieAssistantService {
                         .map((ev) => `- ${ev.title} (${new Date(ev.startsAt).toLocaleString()})`),
                     ].join('\n');
             }
+            break;
+          }
+
+          if (/\b(whatsapp|busy\s+digest|catch\s+up)\b/i.test(message)) {
+            const allItems = await this.assistantStore.listInboxItemsForUser(userId, 20);
+            const waItems = allItems.filter((i) => i.channel === 'whatsapp');
+            const wantsWaReply = /\b(reply|respond|send|draft|create|write)\b/i.test(message);
+
+            if (wantsWaReply && waItems.length > 0 && this.inboxService) {
+              const lowerMsg = message.toLowerCase();
+              const matchedWa =
+                waItems.find((i) => lowerMsg.includes(i.sender.toLowerCase())) ?? waItems[0];
+              const updatedDraft = await this.inboxService.updateDraft(userId, matchedWa.id, {
+                instruction: message,
+                provider: input.provider,
+                model: input.model,
+              });
+              if (updatedDraft) {
+                draftedInboxItem = updatedDraft;
+                executedSteps.push({
+                  tool: 'draft_whatsapp_reply',
+                  summary: `Drafted WhatsApp reply to ${updatedDraft.sender}`,
+                });
+                finalMessageText = `Prepared a WhatsApp reply for **${updatedDraft.sender}** using your saved documents & memories. Review it below and tap **Approve & Reply** to send via WhatsApp.`;
+                break;
+              }
+            }
+
+            executedSteps.push({
+              tool: 'get_whatsapp_messages',
+              summary: `Loaded ${waItems.length} WhatsApp notification(s)`,
+            });
+            finalMessageText =
+              waItems.length === 0
+                ? 'No WhatsApp messages captured yet. Enable WhatsApp Notification Access or test capture from the Inbox tab.'
+                : [
+                    `WhatsApp Catch-up Digest (${waItems.length} message${waItems.length === 1 ? '' : 's'}):`,
+                    ...waItems
+                      .slice(0, 6)
+                      .map(
+                        (it) =>
+                          `- [${it.priority.toUpperCase()}] ${it.sender}${it.subjectOrChat && it.subjectOrChat !== it.sender ? ` (${it.subjectOrChat})` : ''}: ${it.summary}`
+                      ),
+                  ].join('\n');
             break;
           }
 
@@ -1310,12 +1363,14 @@ export class CodieAssistantService {
             toolOutput = {
               items: items.map((i) => ({
                 id: i.id,
+                channel: i.channel,
                 sender: i.sender,
                 senderEmail: i.senderEmail,
                 subject: i.subjectOrChat,
                 priority: i.priority,
                 status: i.status,
                 summary: i.summary,
+                messageText: i.snippet?.slice(0, 600),
               })),
               upcomingEvents: events.map((e) => ({
                 title: e.title,
@@ -1323,6 +1378,40 @@ export class CodieAssistantService {
                 location: e.location,
               })),
             };
+            break;
+          }
+          case 'get_whatsapp_messages': {
+            const senderFilter =
+              typeof parsedAction.args.sender === 'string'
+                ? parsedAction.args.sender.trim().toLowerCase()
+                : '';
+            const limit =
+              typeof parsedAction.args.limit === 'number'
+                ? Math.min(20, Math.max(1, parsedAction.args.limit))
+                : 10;
+            const all = await this.assistantStore.listInboxItemsForUser(userId, 30);
+            const wa = all
+              .filter(
+                (i) =>
+                  i.channel === 'whatsapp' &&
+                  (!senderFilter ||
+                    i.sender.toLowerCase().includes(senderFilter) ||
+                    (i.subjectOrChat ?? '').toLowerCase().includes(senderFilter))
+              )
+              .slice(0, limit);
+            executedSteps.push({
+              tool: 'get_whatsapp_messages',
+              summary: `Read ${wa.length} WhatsApp message(s)`,
+            });
+            toolOutput = wa.map((i) => ({
+              id: i.id,
+              sender: i.sender,
+              chat: i.subjectOrChat,
+              priority: i.priority,
+              summary: i.summary,
+              messageText: i.snippet ?? i.summary,
+              receivedAt: i.receivedAt,
+            }));
             break;
           }
           case 'sync_inbox': {
@@ -1407,6 +1496,66 @@ export class CodieAssistantService {
               recipientEmail,
               subject: draftedInboxItem.draftSubject,
               status: draftedInboxItem.status,
+              requiresUserApprovalToSend: true,
+            };
+            break;
+          }
+          case 'draft_whatsapp_reply': {
+            if (!this.inboxService) {
+              toolOutput = { error: 'Inbox service unavailable.' };
+              break;
+            }
+            const explicitId =
+              typeof parsedAction.args.inboxItemId === 'string'
+                ? parsedAction.args.inboxItemId.trim()
+                : '';
+            const senderHint =
+              typeof parsedAction.args.sender === 'string'
+                ? parsedAction.args.sender.trim().toLowerCase()
+                : '';
+            const allWa = (await this.assistantStore.listInboxItemsForUser(userId, 25)).filter(
+              (i) => i.channel === 'whatsapp'
+            );
+            const target =
+              (explicitId ? allWa.find((i) => i.id === explicitId) : undefined) ??
+              (senderHint
+                ? allWa.find(
+                    (i) =>
+                      i.sender.toLowerCase().includes(senderHint) ||
+                      (i.subjectOrChat ?? '').toLowerCase().includes(senderHint)
+                  )
+                : undefined) ??
+              allWa[0];
+
+            if (!target) {
+              toolOutput = { error: 'No captured WhatsApp message found to reply to.' };
+              break;
+            }
+
+            const updated = await this.inboxService.updateDraft(userId, target.id, {
+              instruction:
+                typeof parsedAction.args.instruction === 'string' &&
+                parsedAction.args.instruction.trim()
+                  ? parsedAction.args.instruction.trim()
+                  : message,
+              provider: input.provider,
+              model: input.model,
+            });
+            if (!updated) {
+              toolOutput = { error: 'Failed to draft WhatsApp reply.' };
+              break;
+            }
+
+            draftedInboxItem = updated;
+            executedSteps.push({
+              tool: 'draft_whatsapp_reply',
+              summary: `Drafted WhatsApp reply to ${updated.sender}`,
+            });
+            toolOutput = {
+              id: updated.id,
+              sender: updated.sender,
+              draftReply: updated.draftReply,
+              status: updated.status,
               requiresUserApprovalToSend: true,
             };
             break;

@@ -4,7 +4,10 @@ import {
   ApproveInboxReplyInputSchema,
   ConnectCalendarIcsInputSchema,
   DraftEmailInputSchema,
+  InboxChannelSchema,
+  IngestNotificationInputSchema,
   SyncInboxInputSchema,
+  UpdateAutomationSettingsInputSchema,
   UpdateInboxDraftInputSchema,
   type ConnectorStatus,
   type InboxDigest,
@@ -81,6 +84,26 @@ export async function registerInboxRoutes(
     const userId = request.authUser?.userId;
     if (!userId) return reply.unauthorized();
     return buildConnectorStatus(userId);
+  });
+
+  app.get('/inbox/automation/settings', { preHandler: authenticate }, async (request, reply) => {
+    const userId = request.authUser?.userId;
+    if (!userId) return reply.unauthorized();
+    return inboxService.getAutomationSettings(userId);
+  });
+
+  app.put('/inbox/automation/settings', { preHandler: authenticate }, async (request, reply) => {
+    const userId = request.authUser?.userId;
+    if (!userId) return reply.unauthorized();
+
+    const parsed = UpdateAutomationSettingsInputSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.badRequest(
+        parsed.error.issues[0]?.message ?? 'Invalid automation settings'
+      );
+    }
+
+    return inboxService.updateAutomationSettings(userId, parsed.data);
   });
 
   app.get<{
@@ -292,26 +315,87 @@ export async function registerInboxRoutes(
     };
   });
 
-  app.get('/inbox/digest', { preHandler: authenticate }, async (request, reply): Promise<InboxDigest> => {
-    const userId = request.authUser?.userId;
-    if (!userId) return reply.unauthorized();
-    const [connectors, items, upcomingEvents] = await Promise.all([
-      buildConnectorStatus(userId),
-      assistantStore.listInboxItemsForUser(userId),
-      calendarService.listUpcomingEvents(userId),
-    ]);
+  app.get<{ Querystring: { channel?: string } }>(
+    '/inbox/digest',
+    { preHandler: authenticate },
+    async (request, reply): Promise<InboxDigest> => {
+      const userId = request.authUser?.userId;
+      if (!userId) return reply.unauthorized();
 
-    return {
-      connectors,
-      unreadCount: items.filter((i) => i.status === 'unread' || i.status === 'drafted').length,
-      urgentCount: items.filter(
-        (i) => i.priority === 'urgent' && i.status !== 'archived' && i.status !== 'sent'
-      ).length,
-      draftedCount: items.filter((i) => i.status === 'drafted' && Boolean(i.draftReply)).length,
-      items,
-      upcomingEvents,
-    };
-  });
+      const parsedChannel = request.query.channel
+        ? InboxChannelSchema.safeParse(request.query.channel)
+        : null;
+      const channelFilter = parsedChannel?.success ? parsedChannel.data : undefined;
+
+      const [connectors, allItems, upcomingEvents] = await Promise.all([
+        buildConnectorStatus(userId),
+        assistantStore.listInboxItemsForUser(userId),
+        calendarService.listUpcomingEvents(userId),
+      ]);
+
+      const items = channelFilter
+        ? allItems.filter((i) => i.channel === channelFilter)
+        : allItems;
+
+      return {
+        connectors,
+        unreadCount: items.filter(
+          (i) =>
+            i.status === 'unread' ||
+            i.status === 'drafted' ||
+            i.status === 'needs_input'
+        ).length,
+        urgentCount: items.filter(
+          (i) => i.priority === 'urgent' && i.status !== 'archived' && i.status !== 'sent'
+        ).length,
+        draftedCount: items.filter((i) => i.status === 'drafted' && Boolean(i.draftReply)).length,
+        items,
+        upcomingEvents,
+      };
+    }
+  );
+
+  app.post(
+    '/inbox/ingest/notification',
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const userId = request.authUser?.userId;
+      if (!userId) return reply.unauthorized();
+
+      if (deps.rateLimiter) {
+        const check = deps.rateLimiter.consume(userId);
+        if (!check.allowed) {
+          return reply
+            .header('Retry-After', String(check.retryAfterSeconds))
+            .code(429)
+            .send({
+              statusCode: 429,
+              error: 'Too Many Requests',
+              message: `Notification ingest rate limit reached. Try again in ${check.retryAfterSeconds}s.`,
+            });
+        }
+      }
+
+      const parsed = IngestNotificationInputSchema.safeParse(request.body ?? {});
+      if (!parsed.success) {
+        return reply.badRequest(
+          parsed.error.issues[0]?.message ?? 'Invalid notification payload'
+        );
+      }
+
+      const outcome = await inboxService.ingestWhatsAppNotification(userId, parsed.data);
+      if (outcome.ignored) {
+        return reply.code(202).send(outcome);
+      }
+      return reply.code(201).send({
+        ...outcome.item,
+        decision: outcome.decision,
+        confidence: outcome.confidence,
+        questionForUser: outcome.questionForUser,
+        allowedSender: outcome.allowedSender,
+      });
+    }
+  );
 
   app.post('/inbox/draft', { preHandler: authenticate }, async (request, reply) => {
     const userId = request.authUser?.userId;
@@ -392,6 +476,37 @@ export async function registerInboxRoutes(
         return sent;
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Failed to send email';
+        if (msg.includes('not found')) {
+          return reply.notFound(msg);
+        }
+        return reply.badRequest(msg);
+      }
+    }
+  );
+
+  app.post<{ Params: { id: string } }>(
+    '/inbox/:id/mark-sent',
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const userId = request.authUser?.userId;
+      if (!userId) return reply.unauthorized();
+
+      const parsed = ApproveInboxReplyInputSchema.safeParse(request.body ?? {});
+      if (!parsed.success) {
+        return reply.badRequest(
+          parsed.error.issues[0]?.message ?? 'Explicit user confirmation is required'
+        );
+      }
+
+      try {
+        const updated = await inboxService.markWhatsAppSent(
+          userId,
+          request.params.id,
+          parsed.data
+        );
+        return updated;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to update sent status';
         if (msg.includes('not found')) {
           return reply.notFound(msg);
         }

@@ -24,7 +24,7 @@ Last Updated: 2026-12-03
 | **Phase 11** | **Codie assistant brain, memory, proactive briefings & reminders** | **COMPLETED** | **2026-12-03** |
 | **Phase 12** | **Documentation & Mermaid/SVG diagram generation + repo export** | **COMPLETED** | **2026-12-04** |
 | Phase 13 | Email inbox triage (Gmail OAuth) & Google Calendar `.ics` sync | **COMPLETED** | **2026-12-04** |
-| Phase 14 | WhatsApp catch-up & busy digest (Android notification listener / bridge) | **NEXT UP** | Pending |
+| Phase 14 | WhatsApp catch-up & busy digest (Android `NotificationListenerService` bridge) | **COMPLETED** | **2026-12-04** |
 | Phase 15 | TierHive VPS deployment (`wss://`/PM2/Caddy) & signed release APK | POSTPONED / LATER | Pending |
 
 ---
@@ -321,7 +321,18 @@ flutter run
 
 ---
 
-## 18. Upcoming: Codie Personal Assistant Expansion (Phases 14–15)
+## 18. WhatsApp Catch-up & Busy Digest (Phase 14) — COMPLETED
 
-- **Phase 14 — WhatsApp Catch-up & Busy Digest**: Capture incoming WhatsApp notifications safely on Android via `NotificationListenerService` (`POST /inbox/ingest/notification`, zero WhatsApp ToS/ban risk) or optional isolated `Baileys` VPS bridge with prompt-injection isolation and manual send approval.
+- [x] **Notification Ingestion, Deduplication & Isolation (`@walkie-codie/shared-types`, `apps/backend`)**:
+  - Added `IngestNotificationInputSchema` ([codie.ts](file:///Users/nipun/Desktop/Projects/WalkieCodie/packages/shared-types/src/codie.ts)), `InboxService.ingestWhatsAppNotification` (`inbox.service.ts`), `POST /inbox/ingest/notification` and `?channel=` filtering on `GET /inbox/digest` (`inbox.routes.ts`).
+  - Filters out OS summary banners (`Checking for new messages`), deduplicates repeated Android notification ticks, isolates untrusted text inside `BEGIN UNTRUSTED WHATSAPP DATA` boundaries during summarization/triage, and exposes `get_whatsapp_messages` in `CodieAssistantService` so users can instruct Codie to read WhatsApp alerts and create docs/reminders/email drafts.
+- [x] **Android `NotificationListenerService` & Flutter Catch-up UI (`apps/mobile`)**:
+  - Added native `WhatsAppNotificationListenerService.kt`, `MainActivity.kt` `MethodChannel`/`EventChannel` bridge, background HTTP ingestion, and Android `RemoteInput` direct-reply + `WhatsApp Autonomous Rules` allowlist/confidence/cooldown configuration (`GET/PUT /inbox/automation/settings`, `POST /inbox/:id/mark-sent`).
+  - Added `WhatsAppListenerBridge`, auto-sync in `CodieHomeShell`, `All | Email | WhatsApp` channel filter, **"Approve & Reply"** confirmation dialog, `NEEDS INPUT` escalation badge, and **"Ask Codie"** action in `InboxScreen`.
+- [x] **Verification**: `health.test.ts` and `phase1.test.ts`–`phase14.test.ts` (16/16) passed; `dart analyze` (0 issues), `flutter test` (19/19), and `:app:compileDebugKotlin` passed.
+
+---
+
+## 19. Upcoming: Deployment & Release (Phase 15 — Postponed)
+
 - **Phase 15 — TierHive VPS Deployment & Release APK *(Postponed to Later)***: Host `apps/backend` on TierHive Maximum (4 GB RAM, 50 GB NVMe, PM2, Caddy HTTPS/`wss://`), configure remote OAuth callbacks, and build the signed release Android APK.

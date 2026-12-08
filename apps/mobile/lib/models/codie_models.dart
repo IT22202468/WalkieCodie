@@ -279,6 +279,7 @@ class InboxItemModel {
 
   bool get isUrgent => priority == 'urgent';
   bool get isSent => status == 'sent';
+  bool get isNeedsInput => status == 'needs_input';
   bool get hasDraft => draftReply != null && draftReply!.trim().isNotEmpty;
 
   factory InboxItemModel.fromJson(Map<String, dynamic> json) {
@@ -404,6 +405,32 @@ class InboxDigestModel {
           .whereType<Map<String, dynamic>>()
           .map(CalendarEventModel.fromJson)
           .toList(),
+    );
+  }
+}
+
+class AutomationSettingsModel {
+  final bool whatsappAutoReplyEnabled;
+  final List<String> allowedSenders;
+  final double confidenceThreshold;
+  final int cooldownMinutes;
+
+  const AutomationSettingsModel({
+    this.whatsappAutoReplyEnabled = false,
+    this.allowedSenders = const [],
+    this.confidenceThreshold = 0.85,
+    this.cooldownMinutes = 5,
+  });
+
+  factory AutomationSettingsModel.fromJson(Map<String, dynamic> json) {
+    final allowedRaw = json['allowedSenders'] as List<dynamic>? ?? const [];
+    return AutomationSettingsModel(
+      whatsappAutoReplyEnabled:
+          (json['whatsappAutoReplyEnabled'] as bool?) ?? false,
+      allowedSenders: allowedRaw.whereType<String>().toList(),
+      confidenceThreshold:
+          (json['confidenceThreshold'] as num?)?.toDouble() ?? 0.85,
+      cooldownMinutes: (json['cooldownMinutes'] as num?)?.toInt() ?? 5,
     );
   }
 }

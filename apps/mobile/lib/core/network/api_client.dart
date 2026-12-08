@@ -576,9 +576,44 @@ class ApiClient {
     return response.data as Map<String, dynamic>;
   }
 
-  Future<InboxDigestModel> getInboxDigest() async {
-    final response = await dio.get('/inbox/digest');
+  Future<InboxDigestModel> getInboxDigest({String? channel}) async {
+    final response = await dio.get(
+      '/inbox/digest',
+      queryParameters:
+          channel != null && channel.isNotEmpty ? {'channel': channel} : null,
+    );
     return InboxDigestModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<InboxItemModel?> ingestWhatsAppNotification({
+    String packageName = 'com.whatsapp',
+    String? externalId,
+    required String sender,
+    String? conversationTitle,
+    required String messageText,
+    String? receivedAt,
+    String? provider,
+    String? model,
+  }) async {
+    final response = await dio.post(
+      '/inbox/ingest/notification',
+      data: {
+        'packageName': packageName,
+        if (externalId != null && externalId.isNotEmpty) 'externalId': externalId,
+        'sender': sender,
+        if (conversationTitle != null && conversationTitle.trim().isNotEmpty)
+          'conversationTitle': conversationTitle.trim(),
+        'messageText': messageText,
+        if (receivedAt != null && receivedAt.isNotEmpty) 'receivedAt': receivedAt,
+        if (provider != null && provider.isNotEmpty) 'provider': provider,
+        if (model != null && model.isNotEmpty) 'model': model,
+      },
+    );
+    final payload = response.data as Map<String, dynamic>;
+    if (payload['ignored'] == true) {
+      return null;
+    }
+    return InboxItemModel.fromJson(payload);
   }
 
   Future<InboxItemModel> draftEmail({
@@ -653,5 +688,47 @@ class ApiClient {
   Future<InboxItemModel> markInboxItemRead(String id) async {
     final response = await dio.post('/inbox/$id/mark-read');
     return InboxItemModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<InboxItemModel> markInboxWhatsAppSent(
+    String id, {
+    String? draftReply,
+  }) async {
+    final response = await dio.post(
+      '/inbox/$id/mark-sent',
+      data: {
+        if (draftReply != null && draftReply.trim().isNotEmpty)
+          'draftReply': draftReply.trim(),
+        'confirmed': true,
+      },
+    );
+    return InboxItemModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<AutomationSettingsModel> getAutomationSettings() async {
+    final response = await dio.get('/inbox/automation/settings');
+    return AutomationSettingsModel.fromJson(
+      response.data as Map<String, dynamic>,
+    );
+  }
+
+  Future<AutomationSettingsModel> updateAutomationSettings({
+    bool? whatsappAutoReplyEnabled,
+    List<String>? allowedSenders,
+    double? confidenceThreshold,
+    int? cooldownMinutes,
+  }) async {
+    final response = await dio.put(
+      '/inbox/automation/settings',
+      data: {
+        'whatsappAutoReplyEnabled': ?whatsappAutoReplyEnabled,
+        'allowedSenders': ?allowedSenders,
+        'confidenceThreshold': ?confidenceThreshold,
+        'cooldownMinutes': ?cooldownMinutes,
+      },
+    );
+    return AutomationSettingsModel.fromJson(
+      response.data as Map<String, dynamic>,
+    );
   }
 }

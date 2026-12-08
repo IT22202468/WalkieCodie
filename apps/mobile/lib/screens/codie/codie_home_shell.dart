@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/notifications/whatsapp_listener_bridge.dart';
 import '../../providers/api_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/codie_provider.dart';
@@ -24,13 +26,64 @@ class CodieHomeShell extends ConsumerStatefulWidget {
   ConsumerState<CodieHomeShell> createState() => _CodieHomeShellState();
 }
 
-class _CodieHomeShellState extends ConsumerState<CodieHomeShell> {
+class _CodieHomeShellState extends ConsumerState<CodieHomeShell>
+    with WidgetsBindingObserver {
   late int _currentIndex;
+  StreamSubscription<CapturedWhatsAppNotification>? _waSub;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _currentIndex = widget.initialTab.clamp(0, 3);
+    Future.microtask(_initWhatsAppSync);
+  }
+
+  Future<void> _initWhatsAppSync() async {
+    if (!mounted) return;
+    final bridge = ref.read(whatsappBridgeProvider);
+    if (!bridge.isSupportedPlatform) return;
+
+    await _drainWhatsAppQueue();
+    _waSub?.cancel();
+    _waSub = bridge.liveMessages().listen((msg) async {
+      try {
+        if (msg.alreadyIngested) {
+          ref.invalidate(inboxDigestProvider);
+        } else {
+          await ref.read(whatsappActionsProvider).ingestNotification(msg);
+        }
+      } catch (_) {
+        // Ignore transient network failures; background queue retains recent items
+      }
+    });
+  }
+
+  Future<void> _drainWhatsAppQueue() async {
+    try {
+      await ref.read(whatsappActionsProvider).syncPendingAndroidNotifications();
+      final settings = await ref.read(automationSettingsProvider.future);
+      await ref.read(whatsappActionsProvider).syncNativeBridgeConfig(
+            autoReplyEnabled: settings.whatsappAutoReplyEnabled,
+          );
+      ref.invalidate(whatsappAccessGrantedProvider);
+    } catch (_) {
+      // Safe no-op on offline or test environments
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _drainWhatsAppQueue();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _waSub?.cancel();
+    super.dispose();
   }
 
   @override
@@ -54,6 +107,7 @@ class _CodieHomeShellState extends ConsumerState<CodieHomeShell> {
     ref.invalidate(connectorStatusProvider);
     ref.invalidate(inboxDigestProvider);
     ref.invalidate(calendarEventsProvider);
+    ref.invalidate(automationSettingsProvider);
   }
 
   @override
@@ -106,7 +160,9 @@ class _CodieHomeShellState extends ConsumerState<CodieHomeShell> {
             onOpenCoding: () => setState(() => _currentIndex = 1),
           ),
         1 => const DashboardBody(),
-        2 => const InboxTabBody(),
+        2 => InboxTabBody(
+            onOpenChat: () => setState(() => _currentIndex = 0),
+          ),
         _ => const RemindersTab(),
       },
       bottomNavigationBar: NavigationBar(

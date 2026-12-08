@@ -1059,6 +1059,21 @@ void main() {
           createdAt: DateTime.parse('2026-12-04T02:00:00Z'),
           updatedAt: DateTime.parse('2026-12-04T02:00:00Z'),
         ),
+        InboxItemModel(
+          id: 'inbox-wa-1',
+          userId: 'user-1',
+          channel: 'whatsapp',
+          externalId: 'wa-1',
+          sender: 'Kasun Perera',
+          subjectOrChat: 'Product Team',
+          snippet: 'Please create an Onboarding doc and email Sara.',
+          summary: 'Kasun asked to create an Onboarding doc and email Sara.',
+          priority: 'normal',
+          status: 'needs_input',
+          receivedAt: DateTime.parse('2026-12-04T03:00:00Z'),
+          createdAt: DateTime.parse('2026-12-04T03:00:00Z'),
+          updatedAt: DateTime.parse('2026-12-04T03:00:00Z'),
+        ),
       ],
       upcomingEvents: [
         CalendarEventModel(
@@ -1074,6 +1089,15 @@ void main() {
     final sharedOverrides = [
       inboxDigestProvider.overrideWith((ref) async => digest),
       connectorStatusProvider.overrideWith((ref) async => digest.connectors),
+      whatsappAccessGrantedProvider.overrideWith((ref) async => false),
+      automationSettingsProvider.overrideWith(
+        (ref) async => const AutomationSettingsModel(
+          whatsappAutoReplyEnabled: true,
+          allowedSenders: ['Nelum UL'],
+          confidenceThreshold: 0.85,
+          cooldownMinutes: 5,
+        ),
+      ),
       calendarEventsProvider.overrideWith((ref) async => digest.upcomingEvents),
       remindersProvider.overrideWith((ref) async => const []),
     ];
@@ -1088,10 +1112,41 @@ void main() {
 
     expect(find.text('Inbox & Email'), findsOneWidget);
     expect(find.text('nipun@gmail.com'), findsOneWidget);
+    expect(find.text('WhatsApp Catch-up'), findsOneWidget);
+    expect(find.text('Auto-Reply ON • 1 allowed'), findsOneWidget);
+    expect(find.text('NEEDS INPUT'), findsOneWidget);
     expect(find.text('Private iCal feed connected'), findsNothing);
     expect(find.text('URGENT'), findsOneWidget);
     expect(find.text('Release Window Confirmation'), findsOneWidget);
+    expect(find.text('Kasun Perera'), findsOneWidget);
+    expect(find.text('Approve & Reply'), findsOneWidget);
+    expect(find.text('Ask Codie'), findsOneWidget);
     expect(find.text('Approve & Send'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('WhatsApp Auto-Reply Rules'));
+    await tester.pumpAndSettle();
+    expect(find.text('WhatsApp Autonomous Rules'), findsOneWidget);
+    expect(find.text('Nelum UL'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('WhatsApp'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('WhatsApp'));
+    await tester.pumpAndSettle();
+    expect(find.text('Kasun Perera'), findsOneWidget);
+    expect(find.text('Release Window Confirmation'), findsNothing);
+
+    await tester.ensureVisible(find.text('Approve & Reply'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Approve & Reply'));
+    await tester.pumpAndSettle();
+    expect(find.text('Confirm & Reply on WhatsApp'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('All'));
+    await tester.pumpAndSettle();
 
     await tester.ensureVisible(find.text('Approve & Send'));
     await tester.pumpAndSettle();
