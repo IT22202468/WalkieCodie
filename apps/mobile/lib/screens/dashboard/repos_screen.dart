@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/ui/app_messenger.dart';
 import '../../models/github_repo_model.dart';
 import '../../providers/api_provider.dart';
@@ -70,14 +71,51 @@ class _ReposScreenState extends ConsumerState<ReposScreen> {
     }
   }
 
+  Future<void> _showOrgHelpDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Missing Organization Repos?'),
+        content: const SingleChildScrollView(
+          child: Text(
+            'If an organization repository does not appear:\n\n'
+            '1. GitHub restricts OAuth Apps from reading organization repos until approved.\n'
+            '2. Open GitHub Settings → Applications → Authorized OAuth Apps → WalkieCodie, then click "Grant" next to your organization.\n'
+            '3. Or try typing the exact "org/repo" name in the search box, or Sign Out & Sign In again to grant read:org access.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Close'),
+          ),
+          FilledButton.icon(
+            onPressed: () async {
+              final uri = Uri.parse('https://github.com/settings/applications');
+              Navigator.of(dialogContext).pop();
+              await launchUrl(uri, mode: LaunchMode.externalApplication);
+            },
+            icon: const Icon(Icons.open_in_new, size: 16),
+            label: const Text('GitHub Settings'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final reposAsync = ref.watch(githubReposProvider);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Select Repository'),
+        title: const Text('Select Repository', overflow: TextOverflow.ellipsis),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.help_outline),
+            tooltip: 'Organization Repos Help',
+            onPressed: _showOrgHelpDialog,
+          ),
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'Refresh Repositories',

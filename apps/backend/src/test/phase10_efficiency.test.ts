@@ -38,11 +38,12 @@ import {
   type UpdateTaskFromPollResult,
   type UpsertGitHubUserInput,
 } from '../services/data-store.js';
-import type {
-  GitHubService,
-  GitHubUserProfile,
-  MergePullRequestResult,
-  PullRequestDiffPayload,
+import {
+  OctokitGitHubService,
+  type GitHubService,
+  type GitHubUserProfile,
+  type MergePullRequestResult,
+  type PullRequestDiffPayload,
 } from '../services/github-oauth.service.js';
 import { signSessionToken } from '../services/jwt.service.js';
 import { encryptSecret } from '../utils/crypto.js';
@@ -1045,6 +1046,92 @@ async function main() {
     assert.equal(usageBody.copilotPremiumUsage.available, false);
 
     await app.close();
+
+    // Verify OctokitGitHubService includes read:org scope & fetches org + exact repos cleanly
+    const realGithub = new OctokitGitHubService(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/user/repos')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 101,
+              name: 'personal-app',
+              owner: { login: 'octocat' },
+              full_name: 'octocat/personal-app',
+              default_branch: 'main',
+              private: false,
+              description: null,
+              html_url: 'https://github.com/octocat/personal-app',
+              updated_at: '2026-12-08T10:00:00Z',
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('/user/orgs')) {
+        return new Response(
+          JSON.stringify([{ login: 'ceylon-org' }]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('/orgs/ceylon-org/repos')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 202,
+              name: 'Ceylon-Airlines',
+              owner: { login: 'ceylon-org' },
+              full_name: 'ceylon-org/Ceylon-Airlines',
+              default_branch: 'main',
+              private: true,
+              description: 'Org airline portal',
+              html_url: 'https://github.com/ceylon-org/Ceylon-Airlines',
+              updated_at: '2026-12-08T12:00:00Z',
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('/repos/partner-org/hidden-repo')) {
+        return new Response(
+          JSON.stringify({
+            id: 303,
+            name: 'hidden-repo',
+            owner: { login: 'partner-org' },
+            full_name: 'partner-org/hidden-repo',
+            default_branch: 'main',
+            private: true,
+            description: 'Direct collaborator repo',
+            html_url: 'https://github.com/partner-org/hidden-repo',
+            updated_at: '2026-12-08T13:00:00Z',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const authUrl = new URL(
+      realGithub.buildAuthorizeUrl({
+        clientId: 'cid',
+        callbackUrl: 'http://localhost/cb',
+        state: 'st',
+      })
+    );
+    assert.equal(authUrl.searchParams.get('scope'), 'read:user read:org repo');
+
+    const listedRepos = await realGithub.listUserRepos('gho_tok');
+    assert.equal(listedRepos.length, 2);
+    assert.equal(listedRepos[0]?.fullName, 'ceylon-org/Ceylon-Airlines');
+    assert.equal(listedRepos[1]?.fullName, 'octocat/personal-app');
+
+    const directLookupRepos = await realGithub.listUserRepos(
+      'gho_tok',
+      'partner-org/hidden-repo'
+    );
+    assert.equal(directLookupRepos.length, 1);
+    assert.equal(directLookupRepos[0]?.fullName, 'partner-org/hidden-repo');
+
     console.log('Phase 10 token & speed optimization tests passed!');
   } finally {
     await rm(tmpRoot, { recursive: true, force: true });

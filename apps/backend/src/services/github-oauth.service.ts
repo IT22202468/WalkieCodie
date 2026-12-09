@@ -72,6 +72,15 @@ export interface GitHubService {
 }
 
 export class OctokitGitHubService implements GitHubService {
+  constructor(private readonly fetchFn?: typeof fetch) {}
+
+  private createOctokit(accessToken: string): Octokit {
+    return new Octokit({
+      auth: accessToken,
+      ...(this.fetchFn ? { request: { fetch: this.fetchFn } } : {}),
+    });
+  }
+
   buildAuthorizeUrl(params: {
     clientId: string;
     callbackUrl: string;
@@ -80,7 +89,7 @@ export class OctokitGitHubService implements GitHubService {
     const url = new URL('https://github.com/login/oauth/authorize');
     url.searchParams.set('client_id', params.clientId);
     url.searchParams.set('redirect_uri', params.callbackUrl);
-    url.searchParams.set('scope', 'read:user repo');
+    url.searchParams.set('scope', 'read:user read:org repo');
     url.searchParams.set('state', params.state);
     return url.toString();
   }
@@ -136,32 +145,110 @@ export class OctokitGitHubService implements GitHubService {
   }
 
   async listUserRepos(accessToken: string, query?: string): Promise<GitHubRepoSummary[]> {
-    const octokit = new Octokit({ auth: accessToken });
-    const { data } = await octokit.rest.repos.listForAuthenticatedUser({
-      sort: 'updated',
-      direction: 'desc',
-      per_page: 100,
-      affiliation: 'owner,collaborator,organization_member',
-    });
+    const octokit = this.createOctokit(accessToken);
 
-    const normalizedQuery = query?.trim().toLowerCase();
-    const mapped: GitHubRepoSummary[] = data.map((repo) => ({
-      githubRepoId: repo.id.toString(),
-      name: repo.name,
-      owner: repo.owner.login,
-      fullName: repo.full_name,
-      defaultBranch: repo.default_branch ?? 'main',
-      isPrivate: repo.private,
-      description: repo.description,
-      htmlUrl: repo.html_url,
-      updatedAt: repo.updated_at,
-    }));
+    let pageCount = 0;
+    const userRepos = await octokit.paginate(
+      octokit.rest.repos.listForAuthenticatedUser,
+      {
+        sort: 'updated',
+        direction: 'desc',
+        per_page: 100,
+        affiliation: 'owner,collaborator,organization_member',
+      },
+      (response, done) => {
+        pageCount += 1;
+        if (pageCount >= 5) {
+          done();
+        }
+        return response.data;
+      }
+    );
 
-    if (!normalizedQuery) {
-      return mapped;
+    const repoMap = new Map<number, GitHubRepoSummary>();
+    const addRepo = (repo: {
+      id: number;
+      name: string;
+      owner: { login: string };
+      full_name: string;
+      default_branch?: string;
+      private: boolean;
+      description: string | null;
+      html_url: string;
+      updated_at?: string | null;
+    }) => {
+      if (!repoMap.has(repo.id)) {
+        repoMap.set(repo.id, {
+          githubRepoId: repo.id.toString(),
+          name: repo.name,
+          owner: repo.owner.login,
+          fullName: repo.full_name,
+          defaultBranch: repo.default_branch ?? 'main',
+          isPrivate: repo.private,
+          description: repo.description,
+          htmlUrl: repo.html_url,
+          updatedAt: repo.updated_at ?? null,
+        });
+      }
+    };
+
+    for (const repo of userRepos) {
+      addRepo(repo);
     }
 
-    return mapped.filter(
+    // Also inspect the user's organizations directly so org repos beyond owner list are included.
+    try {
+      const { data: orgs } = await octokit.rest.orgs.listForAuthenticatedUser({
+        per_page: 100,
+      });
+      await Promise.all(
+        orgs.slice(0, 20).map(async (org) => {
+          try {
+            const { data: orgRepos } = await octokit.rest.repos.listForOrg({
+              org: org.login,
+              sort: 'updated',
+              direction: 'desc',
+              per_page: 100,
+            });
+            for (const repo of orgRepos) {
+              addRepo(repo);
+            }
+          } catch {
+            // Skip orgs whose OAuth access has not been approved yet.
+          }
+        })
+      );
+    } catch {
+      // Existing OAuth tokens created before read:org scope fall back cleanly.
+    }
+
+    const trimmedQuery = query?.trim() ?? '';
+    // Allow direct "owner/repo" lookup in the search field.
+    if (trimmedQuery.includes('/') && !trimmedQuery.includes(' ')) {
+      const [ownerPart, repoPart] = trimmedQuery.split('/');
+      if (ownerPart && repoPart) {
+        try {
+          const { data: exactRepo } = await octokit.rest.repos.get({
+            owner: ownerPart,
+            repo: repoPart,
+          });
+          addRepo(exactRepo);
+        } catch {
+          // Ignore 404/403 during live typing.
+        }
+      }
+    }
+
+    const sorted = Array.from(repoMap.values()).sort((a, b) =>
+      (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')
+    );
+
+    const normalizedQuery = trimmedQuery.toLowerCase();
+    if (!normalizedQuery) {
+      return sorted;
+    }
+
+    return sorted.filter(
       (repo) =>
         repo.fullName.toLowerCase().includes(normalizedQuery) ||
         (repo.description?.toLowerCase().includes(normalizedQuery) ?? false)
