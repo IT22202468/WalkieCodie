@@ -30,6 +30,7 @@ export interface GeminiAntigravityProviderOptions {
   agyBin?: string;
   workspaceBaseDir?: string;
   apiBaseUrl?: string;
+  sandboxImage?: string;
   fetchFn?: typeof fetch;
   runner?: CommandRunner;
   cliRunStore?: CliRunStore;
@@ -212,6 +213,7 @@ export class GeminiAntigravityProvider implements AgentTaskProvider {
       workspaceBaseDir:
         options.workspaceBaseDir ?? path.join(os.tmpdir(), 'walkiecodie-agy'),
       apiBaseUrl: options.apiBaseUrl,
+      sandboxImage: options.sandboxImage,
       fetchFn: options.fetchFn,
       runner: options.runner,
       cliRunStore: options.cliRunStore,

@@ -32,7 +32,11 @@ export interface AgentTaskProvider {
 
   createTask(input: CreateTaskInput): Promise<{ providerTaskId: string }>;
 
-  getTaskStatus(providerTaskId: string, creds: ProviderCredentials): Promise<TaskStatusResult>;
+  getTaskStatus(
+    providerTaskId: string,
+    creds: ProviderCredentials,
+    options?: { expectedRepoFullName?: string }
+  ): Promise<TaskStatusResult>;
 
   sendFollowup(
     providerTaskId: string,

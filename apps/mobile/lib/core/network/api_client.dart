@@ -244,10 +244,15 @@ class ApiClient {
   Future<({TaskModel task, List<TaskEventModel> events})> approveTask(
     String taskId, {
     String mergeMethod = 'squash',
+    String? expectedHeadSha,
   }) async {
     final response = await dio.post(
       '/tasks/$taskId/approve',
-      data: {'mergeMethod': mergeMethod},
+      data: {
+        'mergeMethod': mergeMethod,
+        if (expectedHeadSha != null && expectedHeadSha.isNotEmpty)
+          'expectedHeadSha': expectedHeadSha,
+      },
     );
     final payload = response.data as Map<String, dynamic>;
     final task = TaskModel.fromJson(payload['task'] as Map<String, dynamic>);

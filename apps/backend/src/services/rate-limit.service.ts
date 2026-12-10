@@ -19,17 +19,38 @@ export class SlidingWindowRateLimiter {
   private readonly maxRequests: number;
   private readonly windowMs: number;
   private readonly nowFn: () => number;
+  private readonly maxKeys: number;
   private readonly buckets = new Map<string, number[]>();
 
-  constructor(options: SlidingWindowRateLimiterOptions) {
+  constructor(options: SlidingWindowRateLimiterOptions & { maxKeys?: number }) {
     this.maxRequests = Math.max(1, options.maxRequests);
     this.windowMs = Math.max(1000, options.windowMs);
     this.nowFn = options.nowFn ?? (() => Date.now());
+    this.maxKeys = options.maxKeys ?? 2000;
+  }
+
+  private pruneExpired(cutoff: number): void {
+    for (const [k, list] of this.buckets.entries()) {
+      const fresh = list.filter((ts) => ts > cutoff);
+      if (fresh.length === 0) {
+        this.buckets.delete(k);
+      } else if (fresh.length !== list.length) {
+        this.buckets.set(k, fresh);
+      }
+    }
+    while (this.buckets.size > this.maxKeys) {
+      const oldestKey = this.buckets.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.buckets.delete(oldestKey);
+    }
   }
 
   consume(key: string): RateLimitCheckResult {
     const now = this.nowFn();
     const cutoff = now - this.windowMs;
+    if (this.buckets.size > this.maxKeys) {
+      this.pruneExpired(cutoff);
+    }
     const timestamps = (this.buckets.get(key) ?? []).filter((ts) => ts > cutoff);
 
     if (timestamps.length >= this.maxRequests) {

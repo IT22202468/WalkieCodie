@@ -13,6 +13,7 @@ import { env } from '../config/env.js';
 import type { DataStore } from '../services/data-store.js';
 import type { GitHubService } from '../services/github-oauth.service.js';
 import { decryptSecret } from '../utils/crypto.js';
+import { isLocalCliAuthorized } from '../utils/security.js';
 
 export type ProviderQuotaFetcher = (params: {
   hasGeminiCred: boolean;
@@ -32,6 +33,7 @@ export interface UsageRoutesDeps {
   authenticate: preHandlerHookHandler;
   credentialEncryptionKey: string;
   fetchProviderQuotas?: ProviderQuotaFetcher;
+  allowedLocalCliUsers?: ReadonlySet<string>;
 }
 
 export async function registerUsageRoutes(
@@ -77,17 +79,35 @@ export async function registerUsageRoutes(
             authUser.githubUsername
           );
 
-      const quotaPromise = deps.fetchProviderQuotas
-        ? deps.fetchProviderQuotas({
-            hasGeminiCred: Boolean(encryptedGeminiCred),
-            hasClaudeCred: Boolean(encryptedClaudeCred),
-            claudeSecret,
+      const allowHostCliQuota =
+        deps.allowedLocalCliUsers === undefined ||
+        isLocalCliAuthorized(authUser.githubUsername, deps.allowedLocalCliUsers);
+
+      const quotaPromise = !allowHostCliQuota
+        ? Promise.resolve({
+            geminiQuota: {
+              available: false,
+              buckets: [],
+              reason:
+                'Host CLI quota checks are restricted to allowlisted operators.',
+            },
+            claudeAccount: {
+              available: false,
+              reason:
+                'Host CLI quota details are restricted to allowlisted operators; showing your WalkieCodie token spend.',
+            },
           })
-        : defaultProviderQuotaFetcher({
-            hasGeminiCred: Boolean(encryptedGeminiCred),
-            hasClaudeCred: Boolean(encryptedClaudeCred),
-            claudeSecret,
-          });
+        : deps.fetchProviderQuotas
+          ? deps.fetchProviderQuotas({
+              hasGeminiCred: Boolean(encryptedGeminiCred),
+              hasClaudeCred: Boolean(encryptedClaudeCred),
+              claudeSecret,
+            })
+          : defaultProviderQuotaFetcher({
+              hasGeminiCred: Boolean(encryptedGeminiCred),
+              hasClaudeCred: Boolean(encryptedClaudeCred),
+              claudeSecret,
+            });
 
       const [copilotPremiumUsage, providerQuotas] = await Promise.all([
         copilotPromise,
@@ -100,6 +120,13 @@ export async function registerUsageRoutes(
         costLast7DaysUsd: 0,
       };
 
+      const sanitizedClaudeAccount = allowHostCliQuota
+        ? providerQuotas.claudeAccount
+        : {
+            available: providerQuotas.claudeAccount.available,
+            reason: providerQuotas.claudeAccount.reason,
+          };
+
       return {
         totalTasks: metrics.totalTasks,
         tasksThisMonth: metrics.tasksThisMonth,
@@ -110,7 +137,7 @@ export async function registerUsageRoutes(
         copilotPremiumUsage,
         geminiQuota: providerQuotas.geminiQuota,
         claudeQuota: {
-          ...providerQuotas.claudeAccount,
+          ...sanitizedClaudeAccount,
           tokensLast5Hours: claudeWindow.tokensLast5Hours,
           tokensLast7Days: claudeWindow.tokensLast7Days,
           costLast7DaysUsd: claudeWindow.costLast7DaysUsd,

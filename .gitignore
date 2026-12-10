@@ -99,4 +99,9 @@ apps/mobile/ios/**/*.moved-aside
 *.sln
 *.sw?
 
+# Android signing credentials
+apps/mobile/android/key.properties
+*.jks
+*.keystore
+
 AGENTS.md

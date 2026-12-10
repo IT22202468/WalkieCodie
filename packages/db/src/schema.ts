@@ -7,6 +7,7 @@ import {
   jsonb,
   integer,
   doublePrecision,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 
@@ -32,16 +33,20 @@ export const userCredentials = pgTable('user_credentials', {
 });
 
 // Repositories connected by users
-export const repos = pgTable('repos', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  userId: uuid('user_id')
-    .notNull()
-    .references(() => users.id, { onDelete: 'cascade' }),
-  githubRepoId: bigint('github_repo_id', { mode: 'bigint' }).unique().notNull(),
-  fullName: text('full_name').notNull(), // "owner/repo"
-  defaultBranch: text('default_branch').notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
+export const repos = pgTable(
+  'repos',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    githubRepoId: bigint('github_repo_id', { mode: 'bigint' }).notNull(),
+    fullName: text('full_name').notNull(), // "owner/repo"
+    defaultBranch: text('default_branch').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('repos_user_repo_uidx').on(table.userId, table.githubRepoId)]
+);
 
 // Tasks delegated to AI agent providers
 export const tasks = pgTable('tasks', {

@@ -276,11 +276,16 @@ async function runPhase6Tests() {
   });
   assert.equal(closedCode, 1008);
 
-  // 2. Authenticated WebSocket receives snapshot + live updates from sync & actions
-  const ws = new WebSocket(
-    `${wsBase}/tasks/${taskId}/stream?token=${encodeURIComponent(token)}`
-  );
+  // 2. Authenticated WebSocket (via auth frame, without query param JWT) receives snapshot + live updates
+  const ws = new WebSocket(`${wsBase}/tasks/${taskId}/stream`);
   const nextMessage = createMessageQueue(ws);
+  ws.addEventListener(
+    'open',
+    () => {
+      ws.send(JSON.stringify({ type: 'auth', token }));
+    },
+    { once: true }
+  );
 
   const msg1 = await nextMessage();
   assert.equal(msg1.type, 'snapshot');

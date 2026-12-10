@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 class AppConstants {
   static const String appName = 'WalkieCodie';
   static const String appSubtitle = 'AI Coding Agent Control Plane';
@@ -18,4 +20,11 @@ class AppConstants {
 
   static const String jwtKey = 'walkie_codie_jwt_token';
   static const String currentUserIdKey = 'walkie_codie_user_id';
+
+  static bool isSecureReleaseTransport() {
+    if (!kReleaseMode) {
+      return true;
+    }
+    return apiBaseUrl.startsWith('https://') && wsBaseUrl.startsWith('wss://');
+  }
 }

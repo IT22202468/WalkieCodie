@@ -30,9 +30,19 @@ export const GitHubBranchSchema = z.object({
 export type GitHubBranch = z.infer<typeof GitHubBranchSchema>;
 
 export const ConnectRepoInputSchema = z.object({
-  githubRepoId: z.string().min(1),
-  fullName: z.string().min(1),
-  defaultBranch: z.string().min(1),
+  githubRepoId: z.string().trim().min(1).regex(/^\d+$/, 'Invalid GitHub repo id'),
+  fullName: z
+    .string()
+    .trim()
+    .min(3)
+    .max(200)
+    .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, 'Expected repository "owner/repo"'),
+  defaultBranch: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .regex(/^(?!-)(?!.*\.\.)(?!.*[\s:~^?*[\\\x00-\x1f]).+$/, 'Invalid default branch name'),
 });
 export type ConnectRepoInput = z.infer<typeof ConnectRepoInputSchema>;
 

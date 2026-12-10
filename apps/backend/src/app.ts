@@ -1,5 +1,6 @@
 import fastify, { FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
+import helmet from '@fastify/helmet';
 import sensible from '@fastify/sensible';
 import websocket from '@fastify/websocket';
 import { createDbClient } from '@walkie-codie/db';
@@ -9,7 +10,11 @@ import {
   type CliRunStore,
 } from '@walkie-codie/providers';
 import type { HealthCheckResponse, ProviderId } from '@walkie-codie/shared-types';
-import { env } from './config/env.js';
+import {
+  env,
+  parseAllowedLocalCliUsers,
+  parseCsvSet,
+} from './config/env.js';
 import { createAuthPreHandler } from './middleware/auth.js';
 import { registerAuthRoutes } from './routes/auth.routes.js';
 import {
@@ -50,6 +55,9 @@ export interface BuildAppOptions {
   enablePoller?: boolean;
   pollerIntervalMs?: number;
   taskCreateRateLimit?: SlidingWindowRateLimiterOptions | false;
+  allowedLocalCliUsers?: Set<string>;
+  allowedCorsOrigins?: Set<string>;
+  sandboxImage?: string;
   config?: {
     databaseUrl?: string;
     jwtSecret?: string;
@@ -66,10 +74,26 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     logger: env.NODE_ENV !== 'test',
   });
 
+  const allowedCorsOrigins =
+    options.allowedCorsOrigins ?? parseCsvSet(env.ALLOWED_CORS_ORIGINS);
   await app.register(cors, {
-    origin: true,
+    origin:
+      allowedCorsOrigins.size > 0
+        ? (origin, cb) => {
+            if (!origin || allowedCorsOrigins.has(origin)) {
+              cb(null, true);
+              return;
+            }
+            cb(new Error('Origin not allowed by CORS'), false);
+          }
+        : env.NODE_ENV === 'production'
+          ? false
+          : true,
   });
 
+  await app.register(helmet, {
+    contentSecurityPolicy: false,
+  });
   await app.register(sensible);
   await app.register(websocket);
 
@@ -112,10 +136,16 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     'saveRun' in store && typeof store.saveRun === 'function'
       ? (store as CliRunStore)
       : undefined;
-  const defaultResolver = createProviderResolver({ cliRunStore });
+  const sandboxImage = options.sandboxImage ?? env.LOCAL_CLI_SANDBOX_IMAGE;
+  const defaultResolver = createProviderResolver({ cliRunStore, sandboxImage });
   const resolveProvider =
     options.getProvider ?? ((id: ProviderId) => defaultResolver.getProvider(id));
   const authenticate = createAuthPreHandler(jwtSecret);
+  const allowedLocalCliUsers =
+    options.allowedLocalCliUsers ??
+    (env.NODE_ENV === 'test'
+      ? undefined
+      : parseAllowedLocalCliUsers(env.ALLOWED_LOCAL_CLI_USERS));
 
   const pushSender =
     options.pushSender ?? new FirebasePushSender(firebaseServiceAccountKey, app.log);
@@ -131,6 +161,13 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
             windowMs: env.TASK_CREATE_RATE_LIMIT_WINDOW_MS,
           }
         );
+  const authRateLimiter =
+    options.taskCreateRateLimit === false
+      ? undefined
+      : new SlidingWindowRateLimiter({
+          maxRequests: 30,
+          windowMs: 60_000,
+        });
   const poller = new TaskPoller({
     store,
     getProvider: resolveProvider,
@@ -154,6 +191,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     store,
     githubService,
     authenticate,
+    rateLimiter: authRateLimiter,
     config: {
       githubClientId,
       githubClientSecret,
@@ -175,6 +213,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     authenticate,
     credentialEncryptionKey,
     validateCredential: options.validateCredential,
+    rateLimiter: authRateLimiter,
+    allowedLocalCliUsers,
   });
 
   await registerTasksRoutes(app, {
@@ -188,6 +228,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     authenticate,
     jwtSecret,
     credentialEncryptionKey,
+    allowedLocalCliUsers,
   });
 
   await registerDevicesRoutes(app, {
@@ -201,6 +242,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     authenticate,
     credentialEncryptionKey,
     fetchProviderQuotas: options.fetchProviderQuotas,
+    allowedLocalCliUsers,
   });
 
   if (cliRunStore && !options.getProvider && env.NODE_ENV !== 'test') {

@@ -1,18 +1,21 @@
 import 'dart:convert';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import '../constants/app_constants.dart';
+import 'ws_channel_stub.dart'
+    if (dart.library.io) 'ws_channel_io.dart';
 
 class WebSocketService {
   WebSocketChannel? _channel;
 
+  static Uri buildTaskStreamUri(String taskId) {
+    return Uri.parse('${AppConstants.wsBaseUrl}/tasks/$taskId/stream');
+  }
+
   Stream<Map<String, dynamic>> connectToTaskStream(String taskId, {String? token}) {
     disconnect();
 
-    final uri = Uri.parse('${AppConstants.wsBaseUrl}/tasks/$taskId/stream').replace(
-      queryParameters: token != null && token.isNotEmpty ? {'token': token} : null,
-    );
-
-    _channel = WebSocketChannel.connect(uri);
+    final uri = buildTaskStreamUri(taskId);
+    _channel = connectWebSocketChannel(uri, token: token);
     return _channel!.stream
         .map((event) {
           if (event is String) {

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/ui/app_messenger.dart';
+import '../../core/utils/url_validator.dart';
 import '../../models/task_event_model.dart';
 import '../../models/task_model.dart';
 import '../../providers/api_provider.dart';
@@ -102,9 +103,11 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
   }
 
   Future<void> _openPrUrl(String prUrl) async {
-    final uri = Uri.tryParse(prUrl);
+    final uri = parseSafeExternalHttpUri(prUrl);
     if (uri != null) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } else if (mounted) {
+      showAppSnackBar(context, 'Blocked unsafe pull request URL.', isError: true);
     }
   }
 
@@ -231,9 +234,13 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
 
     if (selectedMethod == null || !mounted) return;
 
-    final ok = await ref
-        .read(taskActionProvider.notifier)
-        .approve(task.id, mergeMethod: selectedMethod);
+    final loadedHeadSha =
+        ref.read(taskDiffProvider(task.id)).asData?.value.headSha;
+    final ok = await ref.read(taskActionProvider.notifier).approve(
+          task.id,
+          mergeMethod: selectedMethod,
+          expectedHeadSha: loadedHeadSha,
+        );
 
     if (ok && mounted) {
       showAppSnackBar(

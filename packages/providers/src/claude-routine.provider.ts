@@ -29,6 +29,7 @@ export interface ClaudeRoutineProviderOptions {
   claudeBin?: string;
   workspaceBaseDir?: string;
   githubApiBaseUrl?: string;
+  sandboxImage?: string;
   runner?: CommandRunner;
   fetchFn?: typeof fetch;
   cliRunStore?: CliRunStore;
@@ -224,12 +225,30 @@ function extractTextFromEvent(event: ManagedAgentsSessionEvent): string {
   return parts.join('\n').trim();
 }
 
-function extractLatestPrUrl(events: ManagedAgentsSessionEvent[]): string | undefined {
+function extractLatestPrUrl(
+  events: ManagedAgentsSessionEvent[],
+  expectedRepoFullName?: string
+): string | undefined {
+  const expectedLower = expectedRepoFullName?.trim().toLowerCase();
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const serialized = JSON.stringify(events[i]);
     const matches = serialized.match(PR_URL_REGEX);
     if (matches && matches.length > 0) {
-      return matches[matches.length - 1];
+      for (let j = matches.length - 1; j >= 0; j -= 1) {
+        const url = matches[j];
+        if (!expectedLower) {
+          return url;
+        }
+        try {
+          const parts = new URL(url).pathname.split('/').filter(Boolean);
+          const urlRepo = parts.length >= 2 ? `${parts[0]}/${parts[1]}`.toLowerCase() : '';
+          if (urlRepo === expectedLower) {
+            return url;
+          }
+        } catch {
+          // ignore malformed match
+        }
+      }
     }
   }
   return undefined;
@@ -490,6 +509,7 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
       workspaceBaseDir:
         options.workspaceBaseDir ?? path.join(os.tmpdir(), 'walkiecodie-claude'),
       apiBaseUrl: options.githubApiBaseUrl,
+      sandboxImage: options.sandboxImage,
       fetchFn: options.fetchFn,
       runner: options.runner,
       cliRunStore: options.cliRunStore,
@@ -798,7 +818,8 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
 
   async getTaskStatus(
     providerTaskId: string,
-    creds: ProviderCredentials
+    creds: ProviderCredentials,
+    options?: { expectedRepoFullName?: string }
   ): Promise<TaskStatusResult> {
     if (providerTaskId.startsWith(CLAUDE_CLI_ID_PREFIX)) {
       return this.cliOrchestrator.getStatus(providerTaskId);
@@ -846,7 +867,7 @@ export class ClaudeRoutineProvider implements AgentTaskProvider {
       events = Array.isArray(eventsPayload.data) ? eventsPayload.data : [];
     }
 
-    const prUrl = extractLatestPrUrl(events);
+    const prUrl = extractLatestPrUrl(events, options?.expectedRepoFullName);
     const status = mapSessionStatus(session, events);
     const activityLog = mapEventsToActivityLog(
       providerTaskId,

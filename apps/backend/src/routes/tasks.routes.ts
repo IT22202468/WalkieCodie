@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerHookHandler } from 'fastify';
 import { z } from 'zod';
-import type { AgentTaskProvider } from '@walkie-codie/providers';
+import { parseClaudeCredential, type AgentTaskProvider } from '@walkie-codie/providers';
 import {
   ApproveTaskInputSchema,
   CreateTaskInputSchema,
@@ -21,6 +21,11 @@ import type { TaskPoller } from '../services/task-poller.service.js';
 import type { TaskStreamHub } from '../services/task-stream.service.js';
 import { decryptSecret } from '../utils/crypto.js';
 import { parsePullRequestUrl } from '../utils/github-pr.js';
+import {
+  doesPrBelongToTaskRepo,
+  isLocalCliAuthorized,
+  sanitizePublicErrorMessage,
+} from '../utils/security.js';
 
 export interface TasksRoutesDeps {
   store: DataStore;
@@ -33,6 +38,7 @@ export interface TasksRoutesDeps {
   authenticate: preHandlerHookHandler;
   jwtSecret: string;
   credentialEncryptionKey: string;
+  allowedLocalCliUsers?: ReadonlySet<string>;
 }
 
 const UuidParamSchema = z.object({
@@ -51,6 +57,64 @@ const RETRYABLE_STATUSES: ReadonlySet<TaskStatus> = new Set([
   'timed_out',
   'cancelled',
 ]);
+
+function checkRateLimit(
+  limiter: SlidingWindowRateLimiter | undefined,
+  key: string,
+  reply: FastifyReply
+): boolean {
+  if (!limiter) {
+    return true;
+  }
+  const limitResult = limiter.consume(key);
+  if (!limitResult.allowed) {
+    reply.header('Retry-After', String(limitResult.retryAfterSeconds));
+    void reply.code(429).send({
+      statusCode: 429,
+      error: 'Too Many Requests',
+      message: `Rate limit exceeded (max ${limitResult.limit} requests per window). Please retry in ${limitResult.retryAfterSeconds}s.`,
+    });
+    return false;
+  }
+  return true;
+}
+
+function isLocalCliBlocked(
+  deps: TasksRoutesDeps,
+  githubUsername: string | undefined,
+  providerId: ProviderId,
+  secretToken: string
+): boolean {
+  if (deps.allowedLocalCliUsers === undefined) {
+    return false;
+  }
+  const usesLocalCli =
+    providerId === 'gemini_antigravity' ||
+    (providerId === 'claude_routine' &&
+      (() => {
+        try {
+          return parseClaudeCredential(secretToken).mode === 'claude_cli';
+        } catch {
+          return false;
+        }
+      })());
+  if (!usesLocalCli) {
+    return false;
+  }
+  return !isLocalCliAuthorized(githubUsername, deps.allowedLocalCliUsers);
+}
+
+async function resolveExpectedTaskRepo(
+  store: DataStore,
+  task: TaskDetailRecord['task'],
+  userId: string
+): Promise<string | undefined> {
+  if (task.repoFullName && task.repoFullName.trim()) {
+    return task.repoFullName.trim();
+  }
+  const repo = await store.findRepoByIdForUser(task.repoId, userId);
+  return repo?.fullName?.trim();
+}
 
 async function launchAndPersistTask(params: {
   deps: TasksRoutesDeps;
@@ -85,16 +149,8 @@ async function launchAndPersistTask(params: {
     );
   }
 
-  if (deps.rateLimiter) {
-    const limitResult = deps.rateLimiter.consume(userId);
-    if (!limitResult.allowed) {
-      reply.header('Retry-After', String(limitResult.retryAfterSeconds));
-      return reply.code(429).send({
-        statusCode: 429,
-        error: 'Too Many Requests',
-        message: `Task creation rate limit exceeded (max ${limitResult.limit} tasks per window). Please retry in ${limitResult.retryAfterSeconds}s.`,
-      });
-    }
+  if (!checkRateLimit(deps.rateLimiter, userId, reply)) {
+    return;
   }
 
   const repo = await deps.store.findRepoByIdForUser(repoId, userId);
@@ -117,6 +173,12 @@ async function launchAndPersistTask(params: {
 
   try {
     const token = decryptSecret(encryptedSecret, deps.credentialEncryptionKey);
+    if (isLocalCliBlocked(deps, request.authUser?.githubUsername, providerId, token)) {
+      return reply.forbidden(
+        'Local host CLI providers are restricted to allowlisted operator accounts (ALLOWED_LOCAL_CLI_USERS).'
+      );
+    }
+
     const encryptedGithubToken =
       providerId === 'github_copilot'
         ? null
@@ -142,9 +204,9 @@ async function launchAndPersistTask(params: {
     providerTaskId = created.providerTaskId;
   } catch (err) {
     request.log.error(err, 'Failed to create task on provider');
-    const message =
-      err instanceof Error ? err.message : 'Failed to create task with provider';
-    return reply.badGateway(message);
+    return reply.badGateway(
+      sanitizePublicErrorMessage(err, 'Failed to create task with provider')
+    );
   }
 
   const saved = await deps.store.createTaskWithEvent({
@@ -175,6 +237,10 @@ async function continueExistingTask(params: {
 }) {
   const { deps, request, reply, userId, repoId, continueTaskId, prompt } = params;
 
+  if (!checkRateLimit(deps.rateLimiter, userId, reply)) {
+    return;
+  }
+
   const detail = await deps.store.findTaskDetailForUser(continueTaskId, userId);
   if (!detail) {
     return reply.notFound('Target task to continue was not found');
@@ -204,6 +270,19 @@ async function continueExistingTask(params: {
   }
 
   const token = decryptSecret(encryptedProviderToken, deps.credentialEncryptionKey);
+  if (
+    isLocalCliBlocked(
+      deps,
+      request.authUser?.githubUsername,
+      detail.task.provider,
+      token
+    )
+  ) {
+    return reply.forbidden(
+      'Local host CLI providers are restricted to allowlisted operator accounts (ALLOWED_LOCAL_CLI_USERS).'
+    );
+  }
+
   const encryptedGithubToken =
     detail.task.provider === 'github_copilot'
       ? null
@@ -225,9 +304,9 @@ async function continueExistingTask(params: {
     );
   } catch (err) {
     request.log.error(err, 'Failed to continue existing task');
-    const message =
-      err instanceof Error ? err.message : 'Failed to continue existing task on provider';
-    return reply.badGateway(message);
+    return reply.badGateway(
+      sanitizePublicErrorMessage(err, 'Failed to continue existing task on provider')
+    );
   }
 
   const updated = await deps.store.applyTaskAction({
@@ -283,9 +362,16 @@ async function resolveGitHubToken(
   encryptionKey: string
 ): Promise<string | null> {
   const encryptedGithubToken = await store.getEncryptedGithubToken(userId);
+  if (encryptedGithubToken) {
+    return decryptSecret(encryptedGithubToken, encryptionKey);
+  }
+  if (provider !== 'github_copilot') {
+    return null;
+  }
   const encryptedProviderToken = await store.getEncryptedUserCredential(userId, provider);
-  const encrypted = encryptedGithubToken ?? encryptedProviderToken;
-  return encrypted ? decryptSecret(encrypted, encryptionKey) : null;
+  return encryptedProviderToken
+    ? decryptSecret(encryptedProviderToken, encryptionKey)
+    : null;
 }
 
 export async function registerTasksRoutes(
@@ -309,6 +395,10 @@ export async function registerTasksRoutes(
       const userId = request.authUser?.userId;
       if (!userId) {
         return reply.unauthorized();
+      }
+
+      if (!checkRateLimit(deps.rateLimiter, `sync:${userId}`, reply)) {
+        return;
       }
 
       const paramsResult = UuidParamSchema.safeParse(request.params);
@@ -422,6 +512,10 @@ export async function registerTasksRoutes(
         return reply.unauthorized();
       }
 
+      if (!checkRateLimit(deps.rateLimiter, `sync:${userId}`, reply)) {
+        return;
+      }
+
       const paramsResult = UuidParamSchema.safeParse(request.params);
       if (!paramsResult.success) {
         return reply.badRequest('Invalid task ID format');
@@ -462,6 +556,17 @@ export async function registerTasksRoutes(
         return reply.badRequest('Task PR URL is not a valid GitHub pull request link');
       }
 
+      const expectedRepo = await resolveExpectedTaskRepo(
+        deps.store,
+        detail.task,
+        userId
+      );
+      if (!doesPrBelongToTaskRepo(parsedPr.owner, parsedPr.repo, expectedRepo)) {
+        return reply.badRequest(
+          'Pull request repository does not match the repository attached to this task'
+        );
+      }
+
       const githubToken = await resolveGitHubToken(
         deps.store,
         userId,
@@ -486,9 +591,9 @@ export async function registerTasksRoutes(
         };
       } catch (err) {
         request.log.error(err, 'Failed to fetch PR diff from GitHub');
-        const message =
-          err instanceof Error ? err.message : 'Failed to fetch PR diff from GitHub';
-        return reply.badGateway(message);
+        return reply.badGateway(
+          sanitizePublicErrorMessage(err, 'Failed to fetch PR diff from GitHub')
+        );
       }
     }
   );
@@ -519,6 +624,19 @@ export async function registerTasksRoutes(
       let owner = parsedPr?.owner;
       let repo = parsedPr?.repo;
       let ref: string | undefined;
+
+      if (parsedPr) {
+        const expectedRepo = await resolveExpectedTaskRepo(
+          deps.store,
+          detail.task,
+          userId
+        );
+        if (!doesPrBelongToTaskRepo(parsedPr.owner, parsedPr.repo, expectedRepo)) {
+          return reply.badRequest(
+            'Pull request repository does not match the repository attached to this task'
+          );
+        }
+      }
 
       if (!owner || !repo) {
         const connectedRepo = await deps.store.findRepoByIdForUser(
@@ -564,11 +682,9 @@ export async function registerTasksRoutes(
         } satisfies DeploymentViewResponse;
       } catch (err) {
         request.log.error(err, 'Failed to fetch deployment status from GitHub');
-        const message =
-          err instanceof Error
-            ? err.message
-            : 'Failed to fetch deployment status from GitHub';
-        return reply.badGateway(message);
+        return reply.badGateway(
+          sanitizePublicErrorMessage(err, 'Failed to fetch deployment status from GitHub')
+        );
       }
     }
   );
@@ -581,6 +697,9 @@ export async function registerTasksRoutes(
       if (!ctx) return;
 
       const { userId, detail } = ctx;
+      if (!checkRateLimit(deps.rateLimiter, userId, reply)) {
+        return;
+      }
       if (detail.task.mode === 'ask') {
         return reply.badRequest(
           'Read-only Ask Repo tasks do not support follow-up code edits'
@@ -608,6 +727,18 @@ export async function registerTasksRoutes(
       }
 
       const token = decryptSecret(encryptedProviderToken, deps.credentialEncryptionKey);
+      if (
+        isLocalCliBlocked(
+          deps,
+          request.authUser?.githubUsername,
+          detail.task.provider,
+          token
+        )
+      ) {
+        return reply.forbidden(
+          'Local host CLI providers are restricted to allowlisted operator accounts (ALLOWED_LOCAL_CLI_USERS).'
+        );
+      }
       const encryptedGithubToken =
         detail.task.provider === 'github_copilot'
           ? null
@@ -629,9 +760,9 @@ export async function registerTasksRoutes(
         );
       } catch (err) {
         request.log.error(err, 'Failed to send task follow-up');
-        const message =
-          err instanceof Error ? err.message : 'Failed to send follow-up to provider';
-        return reply.badGateway(message);
+        return reply.badGateway(
+          sanitizePublicErrorMessage(err, 'Failed to send follow-up to provider')
+        );
       }
 
       const updated = await deps.store.applyTaskAction({
@@ -680,6 +811,17 @@ export async function registerTasksRoutes(
           return reply.badRequest('Task PR URL is not a valid GitHub pull request link');
         }
 
+        const expectedRepo = await resolveExpectedTaskRepo(
+          deps.store,
+          detail.task,
+          userId
+        );
+        if (!doesPrBelongToTaskRepo(parsedPr.owner, parsedPr.repo, expectedRepo)) {
+          return reply.badRequest(
+            'Pull request repository does not match the repository attached to this task'
+          );
+        }
+
         const githubToken = await resolveGitHubToken(
           deps.store,
           userId,
@@ -699,6 +841,9 @@ export async function registerTasksRoutes(
             {
               mergeMethod: parsedBody.data.mergeMethod,
               commitTitle: parsedBody.data.commitTitle,
+              ...(parsedBody.data.expectedHeadSha
+                ? { sha: parsedBody.data.expectedHeadSha }
+                : {}),
             }
           );
           if (!mergeResult.merged) {
@@ -707,8 +852,7 @@ export async function registerTasksRoutes(
         } catch (err) {
           request.log.error(err, 'Failed to merge PR on GitHub');
           const status = (err as { status?: number })?.status;
-          const message =
-            err instanceof Error ? err.message : 'Failed to merge pull request';
+          const message = sanitizePublicErrorMessage(err, 'Failed to merge pull request');
           if (status === 405 || status === 409) {
             return reply.conflict(message);
           }
@@ -809,24 +953,11 @@ export async function registerTasksRoutes(
     '/tasks/:id/stream',
     { websocket: true },
     async (socket, request) => {
-      const authHeader = request.headers.authorization;
-      const bearerToken =
-        authHeader && authHeader.startsWith('Bearer ')
-          ? authHeader.slice('Bearer '.length).trim()
-          : undefined;
-      const token = bearerToken || request.query.token;
-
-      if (!token) {
-        socket.close(1008, 'Missing session token');
-        return;
-      }
-
-      let userId: string;
-      try {
-        const session = await verifySessionToken(token, deps.jwtSecret);
-        userId = session.userId;
-      } catch {
-        socket.close(1008, 'Invalid or expired session token');
+      if (request.query.token) {
+        socket.close(
+          1008,
+          'Session tokens must not be passed in query parameters; use Authorization header or auth frame'
+        );
         return;
       }
 
@@ -836,24 +967,76 @@ export async function registerTasksRoutes(
         return;
       }
 
-      const detail = await deps.store.findTaskDetailForUser(
-        paramsResult.data.id,
-        userId
-      );
-      if (!detail) {
-        socket.close(1008, 'Task not found');
+      const finishSubscribe = async (token: string) => {
+        let userId: string;
+        try {
+          const session = await verifySessionToken(token, deps.jwtSecret);
+          userId = session.userId;
+        } catch {
+          socket.close(1008, 'Invalid or expired session token');
+          return;
+        }
+
+        const detail = await deps.store.findTaskDetailForUser(
+          paramsResult.data.id,
+          userId
+        );
+        if (!detail) {
+          socket.close(1008, 'Task not found');
+          return;
+        }
+
+        deps.streamHub.subscribe(detail.task.id, socket);
+        deps.streamHub.sendSnapshot(socket, detail.task, detail.events);
+
+        socket.on('close', () => {
+          deps.streamHub.unsubscribe(detail.task.id, socket);
+        });
+
+        socket.on('error', () => {
+          deps.streamHub.unsubscribe(detail.task.id, socket);
+        });
+      };
+
+      const authHeader = request.headers.authorization;
+      const bearerToken =
+        authHeader && authHeader.startsWith('Bearer ')
+          ? authHeader.slice('Bearer '.length).trim()
+          : undefined;
+
+      if (bearerToken) {
+        await finishSubscribe(bearerToken);
         return;
       }
 
-      deps.streamHub.subscribe(detail.task.id, socket);
-      deps.streamHub.sendSnapshot(socket, detail.task, detail.events);
+      // Allow first-frame JSON auth `{ type: 'auth', token }` so clients never expose JWTs in URLs.
+      let authenticated = false;
+      const authTimeout = setTimeout(() => {
+        if (!authenticated) {
+          socket.close(1008, 'Missing session token');
+        }
+      }, 1500);
 
       socket.on('close', () => {
-        deps.streamHub.unsubscribe(detail.task.id, socket);
+        clearTimeout(authTimeout);
       });
 
-      socket.on('error', () => {
-        deps.streamHub.unsubscribe(detail.task.id, socket);
+      socket.once('message', (raw: unknown) => {
+        clearTimeout(authTimeout);
+        try {
+          const parsed = JSON.parse(String(raw)) as {
+            type?: string;
+            token?: string;
+          };
+          if (parsed.type === 'auth' && typeof parsed.token === 'string' && parsed.token.trim()) {
+            authenticated = true;
+            void finishSubscribe(parsed.token.trim());
+            return;
+          }
+        } catch {
+          // ignore malformed frame
+        }
+        socket.close(1008, 'Invalid authentication frame');
       });
     }
   );

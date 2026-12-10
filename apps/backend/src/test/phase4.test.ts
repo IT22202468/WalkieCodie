@@ -239,6 +239,7 @@ async function runPhase4Tests() {
     status: 'awaiting_review',
     prompt: 'Add dark mode toggle',
     prUrl: 'https://github.com/octocat/walkie-codie/pull/42',
+    repoFullName: 'octocat/walkie-codie',
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };

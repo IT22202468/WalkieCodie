@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../core/utils/url_validator.dart';
 import '../models/deployment_model.dart';
 
 class DeploymentStatusCard extends StatelessWidget {
@@ -16,11 +17,11 @@ class DeploymentStatusCard extends StatelessWidget {
   });
 
   Future<void> _openExternalUrl(BuildContext context, String rawUrl) async {
-    final uri = Uri.tryParse(rawUrl);
+    final uri = parseSafeExternalHttpUri(rawUrl);
     if (uri == null || !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Unable to open URL: $rawUrl')),
+          SnackBar(content: Text('Blocked or invalid external URL: $rawUrl')),
         );
       }
     }

@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/app.dart';
+import 'package:mobile/core/utils/url_validator.dart';
+import 'package:mobile/core/websocket/websocket_service.dart';
 import 'package:mobile/models/credential_model.dart';
 import 'package:mobile/models/deployment_model.dart';
 import 'package:mobile/models/diff_model.dart';
@@ -1024,5 +1026,19 @@ void main() {
     );
     expect(find.text('Copilot Premium Requests'), findsOneWidget);
     expect(find.text('2026-12'), findsOneWidget);
+  });
+
+  test('External URL validator rejects unsafe schemes and WS URI omits token query', () {
+    expect(parseSafeExternalHttpUri('https://example.app/preview')?.host, 'example.app');
+    expect(parseSafeExternalHttpUri('http://localhost:3000/test')?.scheme, 'http');
+    expect(parseSafeExternalHttpUri('javascript:alert(1)'), isNull);
+    expect(parseSafeExternalHttpUri('intent://scan/#Intent;end'), isNull);
+    expect(parseSafeExternalHttpUri('file:///etc/passwd'), isNull);
+    expect(parseSafeExternalHttpUri('tel:+1234567890'), isNull);
+    expect(parseSafeExternalHttpUri('walkiecodie://auth/callback?token=abc'), isNull);
+
+    final wsUri = WebSocketService.buildTaskStreamUri('task-123');
+    expect(wsUri.queryParameters.containsKey('token'), isFalse);
+    expect(wsUri.path, '/tasks/task-123/stream');
   });
 }

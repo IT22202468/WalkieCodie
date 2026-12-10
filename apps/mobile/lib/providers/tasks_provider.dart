@@ -179,10 +179,18 @@ class TaskActionNotifier extends Notifier<TaskActionState> {
     }
   }
 
-  Future<bool> approve(String taskId, {String mergeMethod = 'squash'}) async {
+  Future<bool> approve(
+    String taskId, {
+    String mergeMethod = 'squash',
+    String? expectedHeadSha,
+  }) async {
     state = const TaskActionState(isRunning: true, activeAction: 'approve');
     try {
-      await ref.read(apiClientProvider).approveTask(taskId, mergeMethod: mergeMethod);
+      await ref.read(apiClientProvider).approveTask(
+            taskId,
+            mergeMethod: mergeMethod,
+            expectedHeadSha: expectedHeadSha,
+          );
       _invalidateTask(taskId);
       state = const TaskActionState();
       return true;

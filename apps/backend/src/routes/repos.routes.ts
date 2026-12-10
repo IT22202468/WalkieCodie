@@ -163,7 +163,36 @@ export async function registerReposRoutes(
         return reply.badRequest(parsed.error.issues[0]?.message ?? 'Invalid repository payload');
       }
 
-      const saved = await deps.store.upsertConnectedRepo(userId, parsed.data);
+      let payload = parsed.data;
+      if (deps.githubService.verifyRepoAccess) {
+        const githubToken = await resolveUserGithubToken(
+          deps.store,
+          userId,
+          deps.credentialEncryptionKey
+        );
+        if (!githubToken) {
+          return reply.unauthorized('GitHub login token missing; please sign in again');
+        }
+        const [owner, repo] = parsed.data.fullName.split('/');
+        try {
+          const verified = await deps.githubService.verifyRepoAccess(
+            githubToken,
+            owner,
+            repo
+          );
+          payload = {
+            githubRepoId: verified.githubRepoId,
+            fullName: verified.fullName,
+            defaultBranch: parsed.data.defaultBranch || verified.defaultBranch,
+          };
+        } catch {
+          return reply.forbidden(
+            `You do not have GitHub access to ${parsed.data.fullName}`
+          );
+        }
+      }
+
+      const saved = await deps.store.upsertConnectedRepo(userId, payload);
       return reply.code(201).send(saved);
     }
   );

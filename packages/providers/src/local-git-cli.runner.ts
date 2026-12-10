@@ -13,7 +13,7 @@ import type {
   TaskStatus,
   TaskTokenUsage,
 } from '@walkie-codie/shared-types';
-import { GitWorkspaceManager } from './git-workspace.manager.js';
+import { GitWorkspaceManager, withGitAskpassEnv } from './git-workspace.manager.js';
 import type { TaskStatusResult } from './provider.interface.js';
 import { buildCompactRepoMap } from './repo-map.builder.js';
 
@@ -34,10 +34,52 @@ export interface CommandRunner {
     args: string[],
     options: {
       cwd?: string;
+      env?: NodeJS.ProcessEnv;
       onStdoutLine?: (line: string) => void;
       onStderrLine?: (line: string) => void;
     }
   ): SpawnedCommandHandle;
+}
+
+const SAFE_CHILD_ENV_KEYS = [
+  'PATH',
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'TERM',
+  'TMPDIR',
+  'SHELL',
+  'XDG_CONFIG_HOME',
+  'XDG_DATA_HOME',
+  'XDG_CACHE_HOME',
+] as const;
+
+/**
+ * Constructs a stripped child-process environment so spawned CLI agents and git commands
+ * never inherit backend secrets (`DATABASE_URL`, `JWT_SECRET`, OAuth/Firebase keys, etc.).
+ */
+export function buildSafeChildEnv(
+  extraEnv?: NodeJS.ProcessEnv,
+  sourceEnv: NodeJS.ProcessEnv = process.env
+): NodeJS.ProcessEnv {
+  const safe: NodeJS.ProcessEnv = {};
+  for (const key of SAFE_CHILD_ENV_KEYS) {
+    const val = sourceEnv[key];
+    if (val !== undefined) {
+      safe[key] = val;
+    }
+  }
+  if (extraEnv) {
+    for (const [key, val] of Object.entries(extraEnv)) {
+      if (val !== undefined) {
+        safe[key] = val;
+      }
+    }
+  }
+  return safe;
 }
 
 export interface CliRunStore {
@@ -103,7 +145,7 @@ export function defaultCommandRunner(): CommandRunner {
     run(command, args, options) {
       const child = spawn(command, args, {
         cwd: options.cwd,
-        env: process.env,
+        env: buildSafeChildEnv(options.env),
         stdio: ['ignore', 'pipe', 'pipe'],
       });
 
@@ -208,11 +250,6 @@ export function parseRepoFullName(repoFullName: string): { owner: string; repo: 
   return { owner: parts[0], repo: parts[1] };
 }
 
-function buildGitAuthHeaderArg(token: string): string {
-  const encoded = Buffer.from(`x-access-token:${token}`, 'utf8').toString('base64');
-  return `http.https://github.com/.extraheader=AUTHORIZATION: basic ${encoded}`;
-}
-
 function scrubToken(text: string, token?: string): string {
   if (!token) return text;
   const encoded = Buffer.from(`x-access-token:${token}`, 'utf8').toString('base64');
@@ -232,6 +269,7 @@ function summarizePromptTitle(prompt: string): string {
 export class LocalGitCliOrchestrator {
   private readonly workspaceBaseDir: string;
   private readonly apiBaseUrl: string;
+  private readonly sandboxImage?: string;
   private readonly fetchFn: typeof fetch;
   private readonly runner: CommandRunner;
   private readonly adapter: LocalCliTurnAdapter;
@@ -243,6 +281,7 @@ export class LocalGitCliOrchestrator {
   constructor(options: {
     workspaceBaseDir: string;
     apiBaseUrl?: string;
+    sandboxImage?: string;
     fetchFn?: typeof fetch;
     runner?: CommandRunner;
     cliRunStore?: CliRunStore;
@@ -251,6 +290,7 @@ export class LocalGitCliOrchestrator {
   }) {
     this.workspaceBaseDir = options.workspaceBaseDir;
     this.apiBaseUrl = (options.apiBaseUrl ?? DEFAULT_GITHUB_API_BASE_URL).replace(/\/+$/, '');
+    this.sandboxImage = options.sandboxImage?.trim() || undefined;
     this.fetchFn = options.fetchFn ?? fetch;
     this.runner = options.runner ?? defaultCommandRunner();
     this.cliRunStore = options.cliRunStore;
@@ -325,7 +365,8 @@ export class LocalGitCliOrchestrator {
       branchName: stored.branchName,
       mirrorDir: GitWorkspaceManager.mirrorPathForRepo(
         this.workspaceBaseDir,
-        stored.repoFullName
+        stored.repoFullName,
+        stored.userId
       ),
       repoDir: stored.repoDir,
       model: stored.model ?? undefined,
@@ -389,9 +430,10 @@ export class LocalGitCliOrchestrator {
     run: LocalCliRunContext,
     command: string,
     args: string[],
-    cwd?: string
+    cwd?: string,
+    env?: NodeJS.ProcessEnv
   ): Promise<CommandRunResult> {
-    const handle = this.runner.run(command, args, { cwd });
+    const handle = this.runner.run(command, args, { cwd, env });
     run.activeHandle = handle;
     const res = await handle.result;
     run.activeHandle = undefined;
@@ -424,13 +466,31 @@ export class LocalGitCliOrchestrator {
     sessionId?: string
   ): Promise<string> {
     const bin = await this.adapter.resolveBinary();
-    const args = this.adapter.buildArgs({
+    const rawArgs = this.adapter.buildArgs({
       prompt,
       model: run.model,
       mode: run.mode,
       effort: run.effort,
       sessionId,
     });
+
+    const command = this.sandboxImage ? 'docker' : bin;
+    const args = this.sandboxImage
+      ? [
+          'run',
+          '--rm',
+          '--init',
+          '--cap-drop=ALL',
+          '--security-opt=no-new-privileges',
+          '-v',
+          `${run.repoDir}:/workspace`,
+          '-w',
+          '/workspace',
+          this.sandboxImage,
+          path.basename(bin),
+          ...rawArgs,
+        ]
+      : rawArgs;
 
     const parseState: {
       sessionId?: string;
@@ -441,7 +501,7 @@ export class LocalGitCliOrchestrator {
       finalResponse: '',
     };
 
-    const handle = this.runner.run(bin, args, {
+    const handle = this.runner.run(command, args, {
       cwd: run.repoDir,
       onStdoutLine: (line) => {
         this.adapter.parseOutputLine(line, parseState);
@@ -524,10 +584,19 @@ export class LocalGitCliOrchestrator {
     );
 
     const token = run.repoAccessToken;
-    const pushArgs = token
-      ? ['-c', buildGitAuthHeaderArg(token), 'push', '-u', 'origin', run.branchName]
-      : ['push', '-u', 'origin', run.branchName];
-    await this.runChecked(run, 'git', pushArgs, run.repoDir);
+    await withGitAskpassEnv(
+      path.dirname(run.repoDir),
+      token,
+      async (gitEnv) => {
+        await this.runChecked(
+          run,
+          'git',
+          ['push', '-u', 'origin', run.branchName],
+          run.repoDir,
+          gitEnv
+        );
+      }
+    );
 
     if (!run.prUrl && token) {
       const { owner, repo } = parseRepoFullName(run.repoFullName);
@@ -590,9 +659,6 @@ export class LocalGitCliOrchestrator {
 
       const { owner, repo } = parseRepoFullName(run.repoFullName);
       const cloneUrl = `https://github.com/${owner}/${repo}.git`;
-      const authHeaderArg = run.repoAccessToken
-        ? buildGitAuthHeaderArg(run.repoAccessToken)
-        : undefined;
 
       try {
         const prep = await this.workspaceManager.prepareWorkspace(this.runner, {
@@ -603,7 +669,7 @@ export class LocalGitCliOrchestrator {
           baseBranch: run.baseBranch,
           branchName: run.branchName,
           readOnly: isReadOnly,
-          authHeaderArg,
+          repoAccessToken: run.repoAccessToken,
         });
         if (prep.reusedMirror) {
           this.pushActivity(
@@ -783,7 +849,8 @@ export class LocalGitCliOrchestrator {
       branchName: `walkiecodie/${runId}`,
       mirrorDir: GitWorkspaceManager.mirrorPathForRepo(
         this.workspaceBaseDir,
-        params.repoFullName
+        params.repoFullName,
+        params.userId
       ),
       repoDir: path.join(this.workspaceBaseDir, runId, 'repo'),
       repoAccessToken: params.repoAccessToken,

@@ -7,12 +7,15 @@ import {
   signSessionToken,
   verifyOAuthState,
 } from '../services/jwt.service.js';
+import type { SlidingWindowRateLimiter } from '../services/rate-limit.service.js';
 import { encryptSecret } from '../utils/crypto.js';
+import { sanitizePublicErrorMessage } from '../utils/security.js';
 
 export interface AuthRoutesDeps {
   store: DataStore;
   githubService: GitHubService;
   authenticate: preHandlerHookHandler;
+  rateLimiter?: SlidingWindowRateLimiter;
   config: {
     githubClientId?: string;
     githubClientSecret?: string;
@@ -54,9 +57,32 @@ export async function registerAuthRoutes(
   app: FastifyInstance,
   deps: AuthRoutesDeps
 ): Promise<void> {
+  const consumedStateNonces = new Map<string, number>();
+
+  const pruneConsumedNonces = () => {
+    const now = Date.now();
+    for (const [nonce, expiresAt] of consumedStateNonces.entries()) {
+      if (expiresAt <= now) {
+        consumedStateNonces.delete(nonce);
+      }
+    }
+  };
+
   app.get<{
     Querystring: { redirect_uri?: string; mode?: string };
   }>('/auth/github/login', async (request, reply) => {
+    if (deps.rateLimiter) {
+      const limit = deps.rateLimiter.consume(`auth:${request.ip}`);
+      if (!limit.allowed) {
+        reply.header('Retry-After', String(limit.retryAfterSeconds));
+        return reply.code(429).send({
+          statusCode: 429,
+          error: 'Too Many Requests',
+          message: `Too many authentication attempts. Retry in ${limit.retryAfterSeconds}s.`,
+        });
+      }
+    }
+
     const { githubClientId, githubCallbackUrl, jwtSecret } = deps.config;
     if (!githubClientId) {
       return reply.serviceUnavailable('GitHub OAuth is not configured on this server');
@@ -91,6 +117,18 @@ export async function registerAuthRoutes(
   app.get<{
     Querystring: { code?: string; state?: string; error?: string; error_description?: string };
   }>('/auth/github/callback', async (request, reply) => {
+    if (deps.rateLimiter) {
+      const limit = deps.rateLimiter.consume(`auth:${request.ip}`);
+      if (!limit.allowed) {
+        reply.header('Retry-After', String(limit.retryAfterSeconds));
+        return reply.code(429).send({
+          statusCode: 429,
+          error: 'Too Many Requests',
+          message: `Too many authentication attempts. Retry in ${limit.retryAfterSeconds}s.`,
+        });
+      }
+    }
+
     const {
       githubClientId,
       githubClientSecret,
@@ -109,6 +147,11 @@ export async function registerAuthRoutes(
     if (state) {
       try {
         const verifiedState = await verifyOAuthState(state, jwtSecret);
+        pruneConsumedNonces();
+        if (consumedStateNonces.has(verifiedState.nonce)) {
+          return reply.badRequest('OAuth state has already been used');
+        }
+        consumedStateNonces.set(verifiedState.nonce, Date.now() + 15 * 60_000);
         if (isAllowedRedirectUri(verifiedState.redirectUri)) {
           redirectUri = verifiedState.redirectUri;
         }
@@ -169,7 +212,7 @@ export async function registerAuthRoutes(
       );
     } catch (err) {
       request.log.error(err, 'GitHub OAuth callback failed');
-      const message = err instanceof Error ? err.message : 'GitHub authentication failed';
+      const message = sanitizePublicErrorMessage(err, 'GitHub authentication failed');
       return reply.redirect(appendQueryParams(redirectUri, { error: message }));
     }
   });

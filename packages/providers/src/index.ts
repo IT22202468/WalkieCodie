@@ -4,7 +4,11 @@ export * from './claude-routine.provider.js';
 export * from './gemini-antigravity.provider.js';
 export * from './git-workspace.manager.js';
 export * from './repo-map.builder.js';
-export type { CliRunStore, CommandRunner } from './local-git-cli.runner.js';
+export {
+  buildSafeChildEnv,
+  type CliRunStore,
+  type CommandRunner,
+} from './local-git-cli.runner.js';
 
 import type { ProviderId } from '@walkie-codie/shared-types';
 import { ClaudeRoutineProvider } from './claude-routine.provider.js';
@@ -15,15 +19,18 @@ import type { AgentTaskProvider } from './provider.interface.js';
 
 export interface ProviderResolverOptions {
   cliRunStore?: CliRunStore;
+  sandboxImage?: string;
 }
 
 export function createProviderResolver(options: ProviderResolverOptions = {}) {
   const copilotProvider = new GithubCopilotProvider();
   const claudeProvider = new ClaudeRoutineProvider({
     cliRunStore: options.cliRunStore,
+    sandboxImage: options.sandboxImage,
   });
   const antigravityProvider = new GeminiAntigravityProvider({
     cliRunStore: options.cliRunStore,
+    sandboxImage: options.sandboxImage,
   });
 
   return {

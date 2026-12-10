@@ -38,6 +38,7 @@ class TaskDiffModel {
   final bool merged;
   final String prUrl;
   final String headRef;
+  final String? headSha;
   final String baseRef;
   final int totalAdditions;
   final int totalDeletions;
@@ -52,6 +53,7 @@ class TaskDiffModel {
     required this.merged,
     required this.prUrl,
     required this.headRef,
+    this.headSha,
     required this.baseRef,
     required this.totalAdditions,
     required this.totalDeletions,
@@ -69,6 +71,7 @@ class TaskDiffModel {
       merged: json['merged'] as bool? ?? false,
       prUrl: json['prUrl'] as String,
       headRef: json['headRef'] as String,
+      headSha: json['headSha'] as String?,
       baseRef: json['baseRef'] as String,
       totalAdditions: (json['totalAdditions'] as num?)?.toInt() ?? 0,
       totalDeletions: (json['totalDeletions'] as num?)?.toInt() ?? 0,

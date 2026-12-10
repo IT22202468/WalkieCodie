@@ -84,16 +84,23 @@ export const TaskEventSchema = z.object({
   id: z.string().uuid(),
   taskId: z.string().uuid(),
   type: TaskEventTypeSchema,
-  payload: z.record(z.unknown()),
+  payload: z.record(z.string(), z.unknown()),
   createdAt: z.string().datetime(),
 });
 export type TaskEvent = z.infer<typeof TaskEventSchema>;
 
+export const GitBranchRefSchema = z
+  .string()
+  .trim()
+  .min(1, 'Branch name cannot be empty')
+  .max(200, 'Branch name is too long')
+  .regex(/^(?!-)(?!.*\.\.)(?!.*[\s:~^?*[\\\x00-\x1f]).+$/, 'Invalid git branch name');
+
 export const CreateTaskInputSchema = z.object({
   repoId: z.string().uuid(),
-  prompt: z.string().min(1, 'Prompt is required'),
+  prompt: z.string().trim().min(1, 'Prompt is required').max(20_000, 'Prompt exceeds 20,000 character limit'),
   provider: ProviderIdSchema,
-  baseBranch: z.string().optional(),
+  baseBranch: GitBranchRefSchema.optional(),
   mode: TaskModeSchema.default('edit'),
   effort: TaskEffortSchema.default('medium'),
   model: ModelIdSchema.optional(),
@@ -102,7 +109,11 @@ export const CreateTaskInputSchema = z.object({
 export type CreateTaskInput = z.infer<typeof CreateTaskInputSchema>;
 
 export const FollowupTaskInputSchema = z.object({
-  prompt: z.string().trim().min(1, 'Follow-up prompt cannot be empty'),
+  prompt: z
+    .string()
+    .trim()
+    .min(1, 'Follow-up prompt cannot be empty')
+    .max(20_000, 'Follow-up prompt exceeds 20,000 character limit'),
 });
 export type FollowupTaskInput = z.infer<typeof FollowupTaskInputSchema>;
 
@@ -111,7 +122,12 @@ export type MergeMethod = z.infer<typeof MergeMethodSchema>;
 
 export const ApproveTaskInputSchema = z.object({
   mergeMethod: MergeMethodSchema.default('squash'),
-  commitTitle: z.string().trim().min(1).optional(),
+  commitTitle: z.string().trim().min(1).max(256).optional(),
+  expectedHeadSha: z
+    .string()
+    .trim()
+    .regex(/^[0-9a-f]{7,64}$/i, 'Invalid commit SHA')
+    .optional(),
 });
 export type ApproveTaskInput = z.infer<typeof ApproveTaskInputSchema>;
 
@@ -155,6 +171,7 @@ export const TaskDiffResponseSchema = z.object({
   merged: z.boolean(),
   prUrl: z.string().url(),
   headRef: z.string(),
+  headSha: z.string().optional(),
   baseRef: z.string(),
   totalAdditions: z.number().int().nonnegative(),
   totalDeletions: z.number().int().nonnegative(),

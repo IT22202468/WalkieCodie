@@ -1,0 +1,7 @@
+# Copy to apps/mobile/android/key.properties (never commit the real file or .jks keystore!)
+# Generate keystore:
+#   keytool -genkey -v -keystore ~/walkiecodie-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias walkiecodie
+storePassword=CHANGE_ME
+keyPassword=CHANGE_ME
+keyAlias=walkiecodie
+storeFile=/absolute/path/to/walkiecodie-release.jks

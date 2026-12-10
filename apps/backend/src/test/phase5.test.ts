@@ -295,6 +295,7 @@ async function runPhase5Tests() {
     status: 'awaiting_review',
     prompt: 'Initial prompt',
     prUrl: 'https://github.com/octocat/walkie-codie/pull/42',
+    repoFullName: 'octocat/walkie-codie',
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };

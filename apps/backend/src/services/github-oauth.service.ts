@@ -56,8 +56,13 @@ export interface GitHubService {
     owner: string,
     repo: string,
     pullNumber: number,
-    options?: { mergeMethod?: MergeMethod; commitTitle?: string }
+    options?: { mergeMethod?: MergeMethod; commitTitle?: string; sha?: string }
   ): Promise<MergePullRequestResult>;
+  verifyRepoAccess?(
+    accessToken: string,
+    owner: string,
+    repo: string
+  ): Promise<{ githubRepoId: string; fullName: string; defaultBranch: string }>;
   getCopilotPremiumUsage(
     accessToken: string,
     username: string
@@ -312,6 +317,7 @@ export class OctokitGitHubService implements GitHubService {
       merged: Boolean(pr.merged),
       prUrl: pr.html_url,
       headRef: pr.head.ref,
+      headSha: pr.head.sha,
       baseRef: pr.base.ref,
       totalAdditions: pr.additions,
       totalDeletions: pr.deletions,
@@ -325,21 +331,36 @@ export class OctokitGitHubService implements GitHubService {
     owner: string,
     repo: string,
     pullNumber: number,
-    options: { mergeMethod?: MergeMethod; commitTitle?: string } = {}
+    options: { mergeMethod?: MergeMethod; commitTitle?: string; sha?: string } = {}
   ): Promise<MergePullRequestResult> {
-    const octokit = new Octokit({ auth: accessToken });
+    const octokit = this.createOctokit(accessToken);
     const { data } = await octokit.rest.pulls.merge({
       owner,
       repo,
       pull_number: pullNumber,
       merge_method: options.mergeMethod ?? 'squash',
       ...(options.commitTitle ? { commit_title: options.commitTitle } : {}),
+      ...(options.sha ? { sha: options.sha } : {}),
     });
 
     return {
       merged: Boolean(data.merged),
       sha: data.sha,
       message: data.message,
+    };
+  }
+
+  async verifyRepoAccess(
+    accessToken: string,
+    owner: string,
+    repo: string
+  ): Promise<{ githubRepoId: string; fullName: string; defaultBranch: string }> {
+    const octokit = this.createOctokit(accessToken);
+    const { data } = await octokit.rest.repos.get({ owner, repo });
+    return {
+      githubRepoId: data.id.toString(),
+      fullName: data.full_name,
+      defaultBranch: data.default_branch ?? 'main',
     };
   }
 

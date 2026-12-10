@@ -13,7 +13,12 @@ import {
   type ProviderId,
 } from '@walkie-codie/shared-types';
 import type { DataStore } from '../services/data-store.js';
+import type { SlidingWindowRateLimiter } from '../services/rate-limit.service.js';
 import { encryptSecret } from '../utils/crypto.js';
+import {
+  isLocalCliAuthorized,
+  sanitizePublicErrorMessage,
+} from '../utils/security.js';
 
 export type CredentialValidator = (
   provider: ProviderId,
@@ -25,6 +30,8 @@ export interface CredentialsRoutesDeps {
   authenticate: preHandlerHookHandler;
   credentialEncryptionKey: string;
   validateCredential?: CredentialValidator;
+  rateLimiter?: SlidingWindowRateLimiter;
+  allowedLocalCliUsers?: ReadonlySet<string>;
 }
 
 export async function defaultValidateCredential(
@@ -148,6 +155,18 @@ export async function registerCredentialsRoutes(
         return reply.unauthorized();
       }
 
+      if (deps.rateLimiter) {
+        const limit = deps.rateLimiter.consume(`cred:${userId}`);
+        if (!limit.allowed) {
+          reply.header('Retry-After', String(limit.retryAfterSeconds));
+          return reply.code(429).send({
+            statusCode: 429,
+            error: 'Too Many Requests',
+            message: `Too many credential updates. Retry in ${limit.retryAfterSeconds}s.`,
+          });
+        }
+      }
+
       const providerResult = ProviderIdSchema.safeParse(request.params.provider);
       if (!providerResult.success) {
         return reply.badRequest(`Unsupported provider: ${request.params.provider}`);
@@ -163,12 +182,36 @@ export async function registerCredentialsRoutes(
       const provider = providerResult.data;
       const secret = bodyResult.data.secret;
 
+      const requiresLocalCli =
+        provider === 'gemini_antigravity' ||
+        (provider === 'claude_routine' &&
+          (() => {
+            try {
+              return parseClaudeCredential(secret).mode === 'claude_cli';
+            } catch {
+              return false;
+            }
+          })());
+
+      if (
+        requiresLocalCli &&
+        deps.allowedLocalCliUsers !== undefined &&
+        !isLocalCliAuthorized(
+          request.authUser?.githubUsername,
+          deps.allowedLocalCliUsers
+        )
+      ) {
+        return reply.forbidden(
+          'Local host CLI providers are restricted to allowlisted operator accounts (ALLOWED_LOCAL_CLI_USERS).'
+        );
+      }
+
       try {
         await validateCredential(provider, secret);
       } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'Credential validation failed';
-        return reply.badRequest(message);
+        return reply.badRequest(
+          sanitizePublicErrorMessage(err, 'Credential validation failed')
+        );
       }
 
       const encryptedSecret = encryptSecret(secret, deps.credentialEncryptionKey);

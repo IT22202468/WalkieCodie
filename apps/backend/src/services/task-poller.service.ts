@@ -138,10 +138,16 @@ export class TaskPoller {
     try {
       const token = decryptSecret(encryptedSecret, this.credentialEncryptionKey);
       const provider = this.getProvider(task.provider);
-      const result = await provider.getTaskStatus(task.providerTaskId, {
-        provider: task.provider,
-        token,
-      });
+      const result = await provider.getTaskStatus(
+        task.providerTaskId,
+        {
+          provider: task.provider,
+          token,
+        },
+        task.repoFullName
+          ? { expectedRepoFullName: task.repoFullName }
+          : undefined
+      );
       this.failuresByTask.delete(task.id);
 
       const statusChanged = result.status !== task.status;

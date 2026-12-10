@@ -19,12 +19,16 @@ export type UserCredentialSummary = z.infer<typeof UserCredentialSummarySchema>;
 
 export const StoreCredentialInputSchema = z.object({
   provider: ProviderIdSchema,
-  secret: z.string().min(1, 'Secret is required'),
+  secret: z.string().min(1, 'Secret is required').max(4096, 'Secret is too long'),
 });
 export type StoreCredentialInput = z.infer<typeof StoreCredentialInputSchema>;
 
 export const StoreCredentialBodySchema = z.object({
-  secret: z.string().trim().min(1, 'Token or API key is required'),
+  secret: z
+    .string()
+    .trim()
+    .min(1, 'Token or API key is required')
+    .max(4096, 'Token or API key is too long'),
 });
 export type StoreCredentialBody = z.infer<typeof StoreCredentialBodySchema>;
 

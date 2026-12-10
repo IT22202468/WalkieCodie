@@ -306,9 +306,8 @@ export class DrizzleDataStore implements DataStore, CliRunStore {
         defaultBranch: input.defaultBranch,
       })
       .onConflictDoUpdate({
-        target: repos.githubRepoId,
+        target: [repos.userId, repos.githubRepoId],
         set: {
-          userId,
           fullName: input.fullName,
           defaultBranch: input.defaultBranch,
         },
