@@ -195,21 +195,22 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
               width: double.infinity,
               child: SegmentedButton<String>(
                 showSelectedIcon: false,
+                style: ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
                 segments: [
-                  ButtonSegment<String>(
+                  const ButtonSegment<String>(
                     value: githubCopilotProviderId,
-                    icon: PhosphorIcon(PhosphorIcons.code(), size: 16),
-                    label: const Text('Copilot'),
+                    label: Text('Copilot', overflow: TextOverflow.ellipsis),
                   ),
-                  ButtonSegment<String>(
+                  const ButtonSegment<String>(
                     value: claudeRoutineProviderId,
-                    icon: PhosphorIcon(PhosphorIcons.sparkle(), size: 16),
-                    label: const Text('Claude'),
+                    label: Text('Claude', overflow: TextOverflow.ellipsis),
                   ),
-                  ButtonSegment<String>(
+                  const ButtonSegment<String>(
                     value: geminiAntigravityProviderId,
-                    icon: PhosphorIcon(PhosphorIcons.diamond(), size: 16),
-                    label: const Text('Gemini'),
+                    label: Text('Gemini', overflow: TextOverflow.ellipsis),
                   ),
                 ],
                 selected: {selectedProvider},

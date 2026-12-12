@@ -17,6 +17,10 @@ class HomeWidgetUpdater {
       dominant = 'in_progress';
     } else if (tasks.any((t) => t.status == TaskStatus.awaitingReview)) {
       dominant = 'awaiting_review';
+    } else if (tasks.any((t) =>
+        t.status == TaskStatus.timedOut ||
+        t.status == TaskStatus.cancelled)) {
+      dominant = 'stopped';
     } else if (tasks.any((t) => t.status == TaskStatus.failed)) {
       dominant = 'failed';
     } else if (done > 0) {
@@ -30,5 +34,20 @@ class HomeWidgetUpdater {
     await HomeWidget.updateWidget(
       androidName: _qualifiedAndroidName,
     );
+  }
+
+  /// Updates only the dominant_state from a single task received via WebSocket.
+  /// Counts are preserved from the last full REST fetch.
+  static Future<void> updateFromSingle(TaskModel task) async {
+    final dominant = switch (task.status) {
+      TaskStatus.inProgress => 'in_progress',
+      TaskStatus.awaitingReview => 'awaiting_review',
+      TaskStatus.completed => 'completed',
+      TaskStatus.failed => 'failed',
+      TaskStatus.timedOut || TaskStatus.cancelled => 'stopped',
+      _ => 'idle',
+    };
+    await HomeWidget.saveWidgetData<String>('dominant_state', dominant);
+    await HomeWidget.updateWidget(androidName: _qualifiedAndroidName);
   }
 }

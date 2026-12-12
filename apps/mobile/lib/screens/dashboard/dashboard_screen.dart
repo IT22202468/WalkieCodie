@@ -110,14 +110,11 @@ class DashboardScreen extends ConsumerWidget {
                   ),
                   title: Text(
                     '@${user.githubUsername}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                   subtitle: const Text('Connected with GitHub OAuth'),
-                  trailing: TextButton.icon(
-                    onPressed: () => context.push('/repos'),
-                    icon: PhosphorIcon(PhosphorIcons.folder(), size: 18),
-                    label: const Text('Pick Repo'),
-                  ),
                 ),
               ),
               const SizedBox(height: AppSpacing.base),

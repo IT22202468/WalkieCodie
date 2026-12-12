@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/app_messenger.dart';
 import '../../core/utils/url_validator.dart';
+import '../../core/widget/home_widget_updater.dart';
 import '../../models/task_event_model.dart';
 import '../../models/task_model.dart';
 import '../../providers/api_provider.dart';
@@ -81,6 +82,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
         ref.invalidate(taskDiffProvider(widget.taskId));
       }
       ref.invalidate(tasksProvider);
+      HomeWidgetUpdater.updateFromSingle(incomingTask).ignore();
     }
   }
 

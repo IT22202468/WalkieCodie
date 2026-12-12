@@ -199,9 +199,16 @@ abstract final class AppTheme {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppRadius.sm),
         ),
+        // Explicit colors so selected/unselected chip labels are always legible
+        // in both light and dark modes regardless of seed-generated palette.
+        selectedColor: AppColors.teal.withValues(alpha: 0.18),
+        backgroundColor: colorScheme.surfaceContainerHighest,
+        checkmarkColor: AppColors.teal,
+        side: BorderSide(color: colorScheme.outlineVariant),
         labelStyle: GoogleFonts.dmSans(
           fontSize: 12,
           fontWeight: FontWeight.w500,
+          color: colorScheme.onSurface,
         ),
       ),
       dividerTheme: const DividerThemeData(space: 0, thickness: 0.5),

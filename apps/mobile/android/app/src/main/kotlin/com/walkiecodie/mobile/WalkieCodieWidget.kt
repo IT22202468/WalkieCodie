@@ -38,6 +38,7 @@ class WalkieCodieWidget : AppWidgetProvider() {
                 dominantState == "awaiting_review" -> Pair("Awaiting review", R.drawable.codie_review)
                 dominantState == "completed" -> Pair("All done!", R.drawable.codie_done)
                 dominantState == "failed" -> Pair("Task failed", R.drawable.codie_failed)
+                dominantState == "stopped" -> Pair("Agent stopped", R.drawable.codie_failed)
                 else -> Pair("No active tasks", R.drawable.codie_idle)
             }
 
