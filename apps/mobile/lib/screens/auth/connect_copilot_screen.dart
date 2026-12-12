@@ -1,15 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/ui/app_messenger.dart';
 import '../../providers/credentials_provider.dart';
+import '../../widgets/provider_icon.dart';
 
 class ConnectCopilotScreen extends ConsumerStatefulWidget {
   const ConnectCopilotScreen({super.key});
 
   @override
-  ConsumerState<ConnectCopilotScreen> createState() => _ConnectCopilotScreenState();
+  ConsumerState<ConnectCopilotScreen> createState() =>
+      _ConnectCopilotScreenState();
 }
 
 class _ConnectCopilotScreenState extends ConsumerState<ConnectCopilotScreen> {
@@ -24,7 +28,9 @@ class _ConnectCopilotScreenState extends ConsumerState<ConnectCopilotScreen> {
   }
 
   Future<void> _openGitHubPatPage() async {
-    final uri = Uri.parse('https://github.com/settings/personal-access-tokens/new');
+    final uri = Uri.parse(
+      'https://github.com/settings/personal-access-tokens/new',
+    );
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
@@ -50,9 +56,7 @@ class _ConnectCopilotScreenState extends ConsumerState<ConnectCopilotScreen> {
         .disconnectCopilotPat();
 
     if (ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Disconnected GitHub Copilot PAT.')),
-      );
+      showAppSnackBar(context, 'Disconnected GitHub Copilot PAT.');
     }
   }
 
@@ -60,66 +64,110 @@ class _ConnectCopilotScreenState extends ConsumerState<ConnectCopilotScreen> {
   Widget build(BuildContext context) {
     final formState = ref.watch(credentialActionsProvider);
     final hasCopilot = ref.watch(hasCopilotCredentialProvider);
+    final colorScheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Connect GitHub Copilot'),
-      ),
+      appBar: AppBar(title: const Text('Connect GitHub Copilot')),
       body: ListView(
-        padding: const EdgeInsets.all(16.0),
+        padding: const EdgeInsets.all(AppSpacing.base),
         children: [
-          Card(
-            elevation: 1,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          // ---- Provider identity header ----
+          Center(
             child: Padding(
-              padding: const EdgeInsets.all(16.0),
+              padding: const EdgeInsets.only(bottom: AppSpacing.base),
+              child: ProviderIcon(
+                provider: githubCopilotProviderId,
+                size: 64,
+              ),
+            ),
+          ),
+
+          // ---- Info card ----
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.base),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.security, color: Colors.blueAccent),
-                      const SizedBox(width: 8),
-                      const Expanded(
+                      PhosphorIcon(PhosphorIcons.shieldCheck(), color: colorScheme.primary),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
                         child: Text(
                           'Why a Fine-Grained PAT Is Needed',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          style: context.cardTitle,
                         ),
                       ),
                       if (hasCopilot)
                         Chip(
                           label: const Text('Connected'),
-                          backgroundColor: Colors.green.withValues(alpha: 0.15),
+                          backgroundColor: AppColors.success.withValues(
+                            alpha: 0.15,
+                          ),
+                          labelStyle: TextStyle(
+                            color: AppColors.success,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12,
+                          ),
+                          side: BorderSide.none,
                         ),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  const Text(
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(
                     'GitHub Copilot coding agent tasks bill against your individual GitHub Copilot seat and require a user-scoped fine-grained Personal Access Token. Your token is encrypted at rest on the server and never sent back to the app.',
-                    style: TextStyle(color: Colors.grey),
+                    style: context.bodyMuted,
                   ),
-                  const SizedBox(height: 12),
-                  const Text(
+                  const SizedBox(height: AppSpacing.md),
+                  Text(
                     'Required Repository Permissions:',
-                    style: TextStyle(fontWeight: FontWeight.w600),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: colorScheme.onSurface,
+                    ),
                   ),
                   const SizedBox(height: 6),
-                  const Text('• Agent tasks — Read and write'),
-                  const Text('• Contents — Read and write'),
-                  const Text('• Pull requests — Read and write'),
-                  const Text('• Issues & Actions — Read and write'),
-                  const Text('• Metadata — Read'),
-                  const SizedBox(height: 12),
+                  ...const [
+                    'Agent tasks — Read and write',
+                    'Contents — Read and write',
+                    'Pull requests — Read and write',
+                    'Issues & Actions — Read and write',
+                    'Metadata — Read',
+                  ].map(
+                    (s) => Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
+                            margin: const EdgeInsets.only(top: 6),
+                            decoration: BoxDecoration(
+                              color: colorScheme.primary,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(child: Text(s)),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
                   OutlinedButton.icon(
                     onPressed: _openGitHubPatPage,
-                    icon: const Icon(Icons.open_in_new, size: 18),
+                    icon: PhosphorIcon(PhosphorIcons.arrowSquareOut(), size: 18),
                     label: const Text('Create Fine-Grained PAT on GitHub'),
                   ),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: AppSpacing.base),
+
+          // ---- PAT form ----
           Form(
             key: _formKey,
             child: Column(
@@ -135,14 +183,14 @@ class _ConnectCopilotScreenState extends ConsumerState<ConnectCopilotScreen> {
                         ? 'Replace Fine-Grained PAT'
                         : 'Fine-Grained Personal Access Token',
                     hintText: 'github_pat_...',
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
                     suffixIcon: IconButton(
-                      icon: Icon(
-                        _obscurePat ? Icons.visibility : Icons.visibility_off,
+                      icon: PhosphorIcon(
+                        _obscurePat
+                            ? PhosphorIcons.eye()
+                            : PhosphorIcons.eyeSlash(),
                       ),
-                      onPressed: () => setState(() => _obscurePat = !_obscurePat),
+                      onPressed: () =>
+                          setState(() => _obscurePat = !_obscurePat),
                     ),
                   ),
                   validator: (value) {
@@ -156,22 +204,28 @@ class _ConnectCopilotScreenState extends ConsumerState<ConnectCopilotScreen> {
                     return null;
                   },
                 ),
+
+                // ---- Error ----
                 if (formState.errorMessage != null) ...[
-                  const SizedBox(height: 12),
+                  const SizedBox(height: AppSpacing.md),
                   Container(
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.all(AppSpacing.md),
                     decoration: BoxDecoration(
-                      color: Colors.red.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: Colors.red.withValues(alpha: 0.3)),
+                      color: AppColors.error.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                      border: Border.all(
+                        color: AppColors.error.withValues(alpha: 0.3),
+                      ),
                     ),
                     child: Text(
                       formState.errorMessage!,
-                      style: const TextStyle(color: Colors.red, fontSize: 13),
+                      style: TextStyle(color: AppColors.error, fontSize: 13),
                     ),
                   ),
                 ],
-                const SizedBox(height: 16),
+                const SizedBox(height: AppSpacing.base),
+
+                // ---- Submit ----
                 FilledButton.icon(
                   onPressed: formState.isSubmitting ? null : _submitPat,
                   icon: formState.isSubmitting
@@ -180,24 +234,28 @@ class _ConnectCopilotScreenState extends ConsumerState<ConnectCopilotScreen> {
                           height: 18,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Icons.lock_outline),
+                      : PhosphorIcon(PhosphorIcons.lockKey()),
                   label: Text(
                     formState.isSubmitting
                         ? 'Validating & Saving...'
-                        : (hasCopilot ? 'Update Copilot PAT' : 'Save & Connect Copilot'),
+                        : (hasCopilot
+                              ? 'Update Copilot PAT'
+                              : 'Save & Connect Copilot'),
                   ),
                   style: FilledButton.styleFrom(
                     minimumSize: const Size(double.infinity, 48),
                   ),
                 ),
+
+                // ---- Disconnect ----
                 if (hasCopilot) ...[
-                  const SizedBox(height: 12),
+                  const SizedBox(height: AppSpacing.md),
                   TextButton.icon(
                     onPressed: formState.isSubmitting ? null : _disconnect,
-                    icon: const Icon(Icons.link_off, color: Colors.red),
-                    label: const Text(
+                    icon: PhosphorIcon(PhosphorIcons.linkBreak(), color: AppColors.error),
+                    label: Text(
                       'Disconnect Copilot PAT',
-                      style: TextStyle(color: Colors.red),
+                      style: TextStyle(color: AppColors.error),
                     ),
                   ),
                 ],

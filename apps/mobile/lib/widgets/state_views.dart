@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
+import 'codie_bot.dart';
 
 class EmptyStateView extends StatelessWidget {
-  final IconData icon;
+  final PhosphorIconData icon;
   final String title;
   final String subtitle;
   final String? actionLabel;
@@ -31,7 +33,7 @@ class EmptyStateView extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 32, color: Colors.grey),
+          PhosphorIcon(icon, size: 32, color: Colors.grey.withValues(alpha: 0.5)),
           const SizedBox(height: 8),
           Text(
             title,
@@ -85,7 +87,11 @@ class ErrorStateCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(Icons.error_outline, color: Colors.red, size: 18),
+              PhosphorIcon(
+                PhosphorIcons.warningCircle(),
+                color: Colors.red,
+                size: 18,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -99,7 +105,10 @@ class ErrorStateCard extends StatelessWidget {
               if (onRetry != null)
                 TextButton.icon(
                   onPressed: onRetry,
-                  icon: const Icon(Icons.refresh, size: 16),
+                  icon: PhosphorIcon(
+                    PhosphorIcons.arrowsClockwise(),
+                    size: 16,
+                  ),
                   label: const Text('Retry'),
                 ),
             ],
@@ -109,6 +118,49 @@ class ErrorStateCard extends StatelessWidget {
             message,
             style: const TextStyle(fontSize: 13),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class CodieBotEmptyState extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final CodieState botState;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  const CodieBotEmptyState({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    this.botState = CodieState.idle,
+    this.actionLabel,
+    this.onAction,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CodieBot(state: botState, size: 64),
+          const SizedBox(height: 12),
+          Text(title, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+          const SizedBox(height: 4),
+          Text(subtitle, textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey, fontSize: 13)),
+          if (actionLabel != null && onAction != null) ...[
+            const SizedBox(height: 12),
+            FilledButton.tonal(onPressed: onAction, child: Text(actionLabel!)),
+          ],
         ],
       ),
     );

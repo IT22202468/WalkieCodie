@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FF00BCD4"
+    android:orientation="vertical"
+    android:padding="12dp"
+    android:gravity="center_horizontal">
+
+    <!-- Bot image -->
+    <ImageView
+        android:id="@+id/widget_bot_image"
+        android:layout_width="80dp"
+        android:layout_height="80dp"
+        android:src="@drawable/codie_idle"
+        android:scaleType="fitCenter"/>
+
+    <!-- Status text -->
+    <TextView
+        android:id="@+id/widget_status_text"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="No tasks"
+        android:textColor="#FFFFFFFF"
+        android:textSize="13sp"
+        android:fontFamily="sans-serif-medium"
+        android:layout_marginTop="4dp"/>
+
+    <!-- Counts row -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:layout_marginTop="6dp">
+
+        <TextView
+            android:id="@+id/widget_queued_count"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="0 queued"
+            android:textColor="#CCFFFFFF"
+            android:textSize="11sp"
+            android:layout_marginEnd="8dp"/>
+
+        <TextView
+            android:id="@+id/widget_running_count"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="0 running"
+            android:textColor="#CCFFFFFF"
+            android:textSize="11sp"
+            android:layout_marginEnd="8dp"/>
+
+        <TextView
+            android:id="@+id/widget_done_count"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="0 done"
+            android:textColor="#CCFFFFFF"
+            android:textSize="11sp"/>
+    </LinearLayout>
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Tap to open"
+        android:textColor="#99FFFFFF"
+        android:textSize="10sp"
+        android:layout_marginTop="8dp"/>
+</LinearLayout>

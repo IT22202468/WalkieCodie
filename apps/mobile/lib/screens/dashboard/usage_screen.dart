@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
+import '../../core/theme/app_theme.dart';
 import '../../models/usage_model.dart';
 import '../../providers/api_provider.dart';
 import '../../providers/usage_provider.dart';
+import '../../widgets/codie_bot.dart';
+import '../../widgets/state_views.dart';
 
 class UsageScreen extends ConsumerWidget {
   const UsageScreen({super.key});
@@ -18,9 +22,11 @@ class UsageScreen extends ConsumerWidget {
       default:
         return raw
             .split('_')
-            .map((part) => part.isEmpty
-                ? part
-                : '${part[0].toUpperCase()}${part.substring(1)}')
+            .map(
+              (part) => part.isEmpty
+                  ? part
+                  : '${part[0].toUpperCase()}${part.substring(1)}',
+            )
             .join(' ');
     }
   }
@@ -55,14 +61,17 @@ class UsageScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final usageAsync = ref.watch(usageProvider);
-    final pushConfigured = ref.watch(pushNotificationServiceProvider).isConfigured;
+    final pushConfigured = ref
+        .watch(pushNotificationServiceProvider)
+        .isConfigured;
+    final colorScheme = Theme.of(context).colorScheme;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Usage & Alerts', overflow: TextOverflow.ellipsis),
         actions: [
           IconButton(
-            icon: const Icon(Icons.refresh),
+            icon: PhosphorIcon(PhosphorIcons.arrowsClockwise()),
             tooltip: 'Refresh Usage',
             onPressed: () => ref.invalidate(usageProvider),
           ),
@@ -84,8 +93,9 @@ class UsageScreen extends ConsumerWidget {
           return RefreshIndicator(
             onRefresh: () async => ref.refresh(usageProvider.future),
             child: ListView(
-              padding: const EdgeInsets.all(16.0),
+              padding: const EdgeInsets.all(AppSpacing.base),
               children: [
+                // ---- Top metric tiles ----
                 IntrinsicHeight(
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -94,68 +104,64 @@ class UsageScreen extends ConsumerWidget {
                         child: _MetricTile(
                           label: 'Total Tasks',
                           value: usage.totalTasks.toString(),
-                          icon: Icons.workspaces_outline,
-                          color: Colors.blueAccent,
+                          icon: PhosphorIcons.squaresFour(),
+                          color: colorScheme.primary,
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: AppSpacing.sm + 2),
                       Expanded(
                         child: _MetricTile(
                           label: 'This Month',
                           value: usage.tasksThisMonth.toString(),
-                          icon: Icons.calendar_today_outlined,
-                          color: Colors.indigo,
+                          icon: PhosphorIcons.calendarBlank(),
+                          color: colorScheme.secondary,
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: AppSpacing.sm + 2),
                       Expanded(
                         child: _MetricTile(
                           label: 'Last 30 Days',
                           value: usage.tasksLast30Days.toString(),
-                          icon: Icons.timeline,
-                          color: Colors.teal,
+                          icon: PhosphorIcons.trendUp(),
+                          color: AppColors.tealDark,
                         ),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: AppSpacing.base),
 
-                // Tokens & Cost Spent Card
+                // ---- Tokens & Cost Spent ----
                 Card(
-                  elevation: 1,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
                   child: Padding(
-                    padding: const EdgeInsets.all(16.0),
+                    padding: const EdgeInsets.all(AppSpacing.base),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         SizedBox(
                           width: double.infinity,
                           child: Wrap(
-                            spacing: 8,
+                            spacing: AppSpacing.sm,
                             runSpacing: 6,
                             alignment: WrapAlignment.spaceBetween,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
-                              const Row(
+                              Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(
-                                    Icons.token_outlined,
+                                  PhosphorIcon(
+                                    PhosphorIcons.coin(),
                                     size: 18,
-                                    color: Colors.deepPurple,
+                                    color: colorScheme.primary,
                                   ),
-                                  SizedBox(width: 6),
-                                  Flexible(
+                                  const SizedBox(width: 6),
+                                  const Flexible(
                                     child: Text(
                                       'Tokens Spent',
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.bold,
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w600,
                                       ),
                                     ),
                                   ),
@@ -167,34 +173,41 @@ class UsageScreen extends ConsumerWidget {
                                   label: Text(
                                     '\$${tokens.estimatedCostUsd.toStringAsFixed(4)} est.',
                                   ),
+                                  side: BorderSide.none,
+                                  backgroundColor: colorScheme.primaryContainer,
                                 ),
                             ],
                           ),
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: AppSpacing.sm),
                         Text(
                           '${_formatTokens(tokens.totalTokens)} tokens',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 22,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.deepPurple,
+                            fontWeight: FontWeight.w700,
+                            color: colorScheme.primary,
                           ),
                         ),
                         const SizedBox(height: 4),
                         Text(
                           'Last 5h: ${_formatTokens(tokens.tokensLast5Hours)} • This Month: ${_formatTokens(tokens.tokensThisMonth)}',
-                          style: const TextStyle(fontSize: 12.5, color: Colors.grey),
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: colorScheme.onSurface.withValues(alpha: 0.5),
+                          ),
                         ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: AppSpacing.sm + 2),
                         Wrap(
                           spacing: 6,
                           runSpacing: 6,
                           children: [
                             _StatPill(
-                              label: 'Input ${_formatTokens(tokens.inputTokens)}',
+                              label:
+                                  'Input ${_formatTokens(tokens.inputTokens)}',
                             ),
                             _StatPill(
-                              label: 'Output ${_formatTokens(tokens.outputTokens)}',
+                              label:
+                                  'Output ${_formatTokens(tokens.outputTokens)}',
                             ),
                             if (tokens.cacheReadTokens > 0)
                               _StatPill(
@@ -212,44 +225,40 @@ class UsageScreen extends ConsumerWidget {
                     ),
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: AppSpacing.base),
 
-                // Gemini (Antigravity) Quota Limits Card
+                // ---- Gemini Quota ----
                 Card(
-                  elevation: 1,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
                   child: Padding(
-                    padding: const EdgeInsets.all(16.0),
+                    padding: const EdgeInsets.all(AppSpacing.base),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         SizedBox(
                           width: double.infinity,
                           child: Wrap(
-                            spacing: 8,
+                            spacing: AppSpacing.sm,
                             runSpacing: 6,
                             alignment: WrapAlignment.spaceBetween,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
-                              const Row(
+                              Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(
-                                    Icons.diamond_outlined,
+                                  PhosphorIcon(
+                                    PhosphorIcons.diamond(),
                                     size: 18,
-                                    color: Color(0xFF7C3AED),
+                                    color: AppColors.geminiPurple,
                                   ),
-                                  SizedBox(width: 6),
-                                  Flexible(
+                                  const SizedBox(width: 6),
+                                  const Flexible(
                                     child: Text(
                                       'Gemini (Antigravity) Quota',
                                       maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.bold,
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w600,
                                       ),
                                     ),
                                   ),
@@ -259,23 +268,28 @@ class UsageScreen extends ConsumerWidget {
                                 Chip(
                                   visualDensity: VisualDensity.compact,
                                   label: Text(gemini!.planLabel!),
+                                  side: BorderSide.none,
+                                  backgroundColor: AppColors.geminiPurple
+                                      .withValues(alpha: 0.1),
                                 ),
                             ],
                           ),
                         ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: AppSpacing.sm + 2),
                         if (gemini != null &&
                             gemini.available &&
                             gemini.buckets.isNotEmpty) ...[
                           ...gemini.buckets.map((bucket) {
-                            final fraction =
-                                (bucket.remainingPercent / 100.0).clamp(0.0, 1.0);
+                            final fraction = (bucket.remainingPercent / 100.0)
+                                .clamp(0.0, 1.0);
                             final barColor = bucket.remainingPercent <= 20
-                                ? Colors.red
+                                ? AppColors.error
                                 : bucket.remainingPercent <= 40
-                                    ? Colors.orange
-                                    : const Color(0xFF7C3AED);
-                            final resetText = _formatResetCountdown(bucket.resetAt);
+                                ? AppColors.warning
+                                : AppColors.geminiPurple;
+                            final resetText = _formatResetCountdown(
+                              bucket.resetAt,
+                            );
                             return Padding(
                               padding: const EdgeInsets.only(bottom: 10),
                               child: Column(
@@ -295,11 +309,11 @@ class UsageScreen extends ConsumerWidget {
                                           ),
                                         ),
                                       ),
-                                      const SizedBox(width: 8),
+                                      const SizedBox(width: AppSpacing.sm),
                                       Text(
                                         '${bucket.remainingPercent.toStringAsFixed(0)}% left',
                                         style: TextStyle(
-                                          fontWeight: FontWeight.bold,
+                                          fontWeight: FontWeight.w700,
                                           fontSize: 13,
                                           color: barColor,
                                         ),
@@ -308,22 +322,27 @@ class UsageScreen extends ConsumerWidget {
                                   ),
                                   const SizedBox(height: 4),
                                   ClipRRect(
-                                    borderRadius: BorderRadius.circular(4),
+                                    borderRadius: BorderRadius.circular(
+                                      AppRadius.sm / 2,
+                                    ),
                                     child: LinearProgressIndicator(
                                       value: fraction,
                                       minHeight: 7,
                                       color: barColor,
-                                      backgroundColor:
-                                          barColor.withValues(alpha: 0.14),
+                                      backgroundColor: barColor.withValues(
+                                        alpha: 0.14,
+                                      ),
                                     ),
                                   ),
                                   if (resetText.isNotEmpty) ...[
                                     const SizedBox(height: 3),
                                     Text(
                                       resetText,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontSize: 11.5,
-                                        color: Colors.grey,
+                                        color: colorScheme.onSurface.withValues(
+                                          alpha: 0.5,
+                                        ),
                                       ),
                                     ),
                                   ],
@@ -335,51 +354,51 @@ class UsageScreen extends ConsumerWidget {
                           Text(
                             gemini?.reason ??
                                 'Enable Gemini (Antigravity) to view live 5-hour & weekly quotas.',
-                            style: const TextStyle(color: Colors.grey),
+                            style: TextStyle(
+                              color: colorScheme.onSurface.withValues(
+                                alpha: 0.5,
+                              ),
+                            ),
                           ),
                         ],
                       ],
                     ),
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: AppSpacing.base),
 
-                // Claude Quota & Tier Card
+                // ---- Claude Quota ----
                 Card(
-                  elevation: 1,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
                   child: Padding(
-                    padding: const EdgeInsets.all(16.0),
+                    padding: const EdgeInsets.all(AppSpacing.base),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         SizedBox(
                           width: double.infinity,
                           child: Wrap(
-                            spacing: 8,
+                            spacing: AppSpacing.sm,
                             runSpacing: 6,
                             alignment: WrapAlignment.spaceBetween,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
-                              const Row(
+                              Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(
-                                    Icons.auto_awesome,
+                                  PhosphorIcon(
+                                    PhosphorIcons.sparkle(),
                                     size: 18,
-                                    color: Color(0xFFD97706),
+                                    color: AppColors.claudeAmber,
                                   ),
-                                  SizedBox(width: 6),
-                                  Flexible(
+                                  const SizedBox(width: 6),
+                                  const Flexible(
                                     child: Text(
                                       'Claude Limits & Usage',
                                       maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.bold,
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w600,
                                       ),
                                     ),
                                   ),
@@ -391,11 +410,14 @@ class UsageScreen extends ConsumerWidget {
                                   label: Text(
                                     _formatLabel(claude!.subscriptionType!),
                                   ),
+                                  side: BorderSide.none,
+                                  backgroundColor: AppColors.claudeAmber
+                                      .withValues(alpha: 0.12),
                                 ),
                             ],
                           ),
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: AppSpacing.sm),
                         if (claude != null && claude.available) ...[
                           Wrap(
                             spacing: 6,
@@ -416,16 +438,20 @@ class UsageScreen extends ConsumerWidget {
                                 ),
                             ],
                           ),
-                          if (claude.email != null || claude.reason != null) ...[
-                            const SizedBox(height: 8),
+                          if (claude.email != null ||
+                              claude.reason != null) ...[
+                            const SizedBox(height: AppSpacing.sm),
                             Text(
                               [
-                                if (claude.email != null) 'Account: ${claude.email}',
+                                if (claude.email != null)
+                                  'Account: ${claude.email}',
                                 if (claude.reason != null) claude.reason!,
                               ].join('\n'),
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12.5,
-                                color: Colors.grey,
+                                color: colorScheme.onSurface.withValues(
+                                  alpha: 0.5,
+                                ),
                               ),
                             ),
                           ],
@@ -433,54 +459,57 @@ class UsageScreen extends ConsumerWidget {
                           Text(
                             claude?.reason ??
                                 'Connect Claude Code to view subscription tier & token usage.',
-                            style: const TextStyle(color: Colors.grey),
+                            style: TextStyle(
+                              color: colorScheme.onSurface.withValues(
+                                alpha: 0.5,
+                              ),
+                            ),
                           ),
                         ],
                       ],
                     ),
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: AppSpacing.base),
 
-                // GitHub Copilot Premium Requests Card
+                // ---- Copilot Premium Requests ----
                 Card(
-                  elevation: 1,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
                   child: Padding(
-                    padding: const EdgeInsets.all(16.0),
+                    padding: const EdgeInsets.all(AppSpacing.base),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         SizedBox(
                           width: double.infinity,
                           child: Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
+                            spacing: AppSpacing.sm,
+                            runSpacing: AppSpacing.sm,
                             alignment: WrapAlignment.spaceBetween,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               const Text(
                                 'Copilot Premium Requests',
                                 style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                               if (copilot.periodLabel != null)
-                                Chip(label: Text(copilot.periodLabel!)),
+                                Chip(
+                                  label: Text(copilot.periodLabel!),
+                                  side: BorderSide.none,
+                                ),
                             ],
                           ),
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: AppSpacing.sm),
                         if (copilot.available) ...[
                           Text(
                             '${(copilot.totalRequests ?? 0).toStringAsFixed(0)} requests used',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 22,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.blueAccent,
+                              fontWeight: FontWeight.w700,
+                              color: colorScheme.primary,
                             ),
                           ),
                           if (copilot.billedAmount != null)
@@ -488,44 +517,53 @@ class UsageScreen extends ConsumerWidget {
                               padding: const EdgeInsets.only(top: 4),
                               child: Text(
                                 'Net billed overage: \$${copilot.billedAmount!.toStringAsFixed(2)}',
-                                style: const TextStyle(color: Colors.grey),
+                                style: TextStyle(
+                                  color: colorScheme.onSurface.withValues(
+                                    alpha: 0.5,
+                                  ),
+                                ),
                               ),
                             ),
                         ] else ...[
                           Text(
                             copilot.reason ??
                                 'Using local WalkieCodie task counts as a usage proxy.',
-                            style: const TextStyle(color: Colors.grey),
+                            style: TextStyle(
+                              color: colorScheme.onSurface.withValues(
+                                alpha: 0.5,
+                              ),
+                            ),
                           ),
                         ],
                       ],
                     ),
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: AppSpacing.base),
 
+                // ---- Tasks by Status ----
                 Card(
-                  elevation: 1,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
                   child: Padding(
-                    padding: const EdgeInsets.all(16.0),
+                    padding: const EdgeInsets.all(AppSpacing.base),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
                           'Tasks by Status',
                           style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: AppSpacing.sm),
                         if (usage.byStatus.isEmpty)
-                          const Text(
+                          Text(
                             'No tasks recorded yet.',
-                            style: TextStyle(color: Colors.grey),
+                            style: TextStyle(
+                              color: colorScheme.onSurface.withValues(
+                                alpha: 0.5,
+                              ),
+                            ),
                           )
                         else
                           ...usage.byStatus.map(
@@ -535,36 +573,41 @@ class UsageScreen extends ConsumerWidget {
                                 _formatLabel(entry.status),
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              trailing: Chip(label: Text(entry.count.toString())),
+                              trailing: Chip(
+                                label: Text(entry.count.toString()),
+                                side: BorderSide.none,
+                              ),
                             ),
                           ),
                       ],
                     ),
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: AppSpacing.base),
+
+                // ---- Tasks by Provider ----
                 Card(
-                  elevation: 1,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
                   child: Padding(
-                    padding: const EdgeInsets.all(16.0),
+                    padding: const EdgeInsets.all(AppSpacing.base),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
                           'Tasks by Provider',
                           style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: AppSpacing.sm),
                         if (usage.byProvider.isEmpty)
-                          const Text(
+                          Text(
                             'No provider activity yet.',
-                            style: TextStyle(color: Colors.grey),
+                            style: TextStyle(
+                              color: colorScheme.onSurface.withValues(
+                                alpha: 0.5,
+                              ),
+                            ),
                           )
                         else
                           ...usage.byProvider.map((entry) {
@@ -586,25 +629,24 @@ class UsageScreen extends ConsumerWidget {
                                       style: const TextStyle(fontSize: 12),
                                     )
                                   : null,
-                              trailing: Chip(label: Text(entry.count.toString())),
+                              trailing: Chip(
+                                label: Text(entry.count.toString()),
+                                side: BorderSide.none,
+                              ),
                             );
                           }),
                       ],
                     ),
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: AppSpacing.base),
+
+                // ---- Push Notifications status ----
                 Card(
-                  elevation: 1,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
                   child: ListTile(
-                    leading: Icon(
-                      pushConfigured
-                          ? Icons.notifications_active
-                          : Icons.notifications_off_outlined,
-                      color: pushConfigured ? Colors.green : Colors.orange,
+                    leading: PhosphorIcon(
+                      pushConfigured ? PhosphorIcons.bell() : PhosphorIcons.bellSlash(),
+                      color: pushConfigured ? AppColors.success : AppColors.warning,
                     ),
                     title: const Text('Push Notifications (FCM / APNs)'),
                     subtitle: Text(
@@ -618,22 +660,16 @@ class UsageScreen extends ConsumerWidget {
             ),
           );
         },
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const Center(
+          child: CodieBot(state: CodieState.inProgress, size: 72),
+        ),
         error: (err, _) => Center(
           child: Padding(
-            padding: const EdgeInsets.all(24.0),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.error_outline, size: 48, color: Colors.red),
-                const SizedBox(height: 12),
-                Text('Failed to load usage:\n$err', textAlign: TextAlign.center),
-                const SizedBox(height: 12),
-                ElevatedButton(
-                  onPressed: () => ref.invalidate(usageProvider),
-                  child: const Text('Retry'),
-                ),
-              ],
+            padding: const EdgeInsets.all(AppSpacing.xl),
+            child: ErrorStateCard(
+              title: 'Failed to load usage',
+              message: err.toString(),
+              onRetry: () => ref.invalidate(usageProvider),
             ),
           ),
         ),
@@ -650,10 +686,13 @@ class _StatPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.sm + 2,
+        vertical: 5,
+      ),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(AppRadius.pill),
       ),
       child: Text(
         label,
@@ -666,7 +705,7 @@ class _StatPill extends StatelessWidget {
 class _MetricTile extends StatelessWidget {
   final String label;
   final String value;
-  final IconData icon;
+  final PhosphorIconData icon;
   final Color color;
 
   const _MetricTile({
@@ -679,13 +718,14 @@ class _MetricTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Card(
-      elevation: 1,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm + 2,
+          vertical: AppSpacing.base - 2,
+        ),
         child: Column(
           children: [
-            Icon(icon, color: color, size: 22),
+            PhosphorIcon(icon, color: color, size: 22),
             const SizedBox(height: 6),
             FittedBox(
               fit: BoxFit.scaleDown,
@@ -693,7 +733,7 @@ class _MetricTile extends StatelessWidget {
                 value,
                 style: TextStyle(
                   fontSize: 20,
-                  fontWeight: FontWeight.bold,
+                  fontWeight: FontWeight.w700,
                   color: color,
                 ),
               ),
@@ -704,7 +744,12 @@ class _MetricTile extends StatelessWidget {
               textAlign: TextAlign.center,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 11, color: Colors.grey),
+              style: TextStyle(
+                fontSize: 11,
+                color: Theme.of(
+                  context,
+                ).colorScheme.onSurface.withValues(alpha: 0.5),
+              ),
             ),
           ],
         ),

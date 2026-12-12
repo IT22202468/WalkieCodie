@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import '../models/task_event_model.dart';
 
 class ActivityFeed extends StatelessWidget {
@@ -36,16 +37,15 @@ class ActivityFeed extends StatelessWidget {
     return parts.isEmpty ? null : parts.join('\n');
   }
 
-  (String title, String? subtitle, IconData icon, Color color) _describe(
-    TaskEventModel event,
-  ) {
+  (String title, String? subtitle, PhosphorIconData icon, Color color)
+      _describe(TaskEventModel event) {
     final p = event.payload;
     switch (event.type) {
       case 'prompt_submitted':
         return (
           'Prompt submitted',
           'Branch: ${p['baseBranch'] ?? 'default'} • Provider: ${p['provider'] ?? 'github_copilot'}',
-          Icons.send_outlined,
+          PhosphorIcons.paperPlaneRight(),
           Colors.blueAccent,
         );
       case 'status_change':
@@ -54,42 +54,44 @@ class ActivityFeed extends StatelessWidget {
         return (
           'Status: ${p['from'] ?? '?'} → ${toStatus ?? '?'}',
           _extractStatusSubtitle(p),
-          isFailed ? Icons.error_outline : Icons.sync_alt,
+          isFailed
+              ? PhosphorIcons.warningCircle()
+              : PhosphorIcons.arrowsClockwise(),
           isFailed ? Colors.red : Colors.indigo,
         );
       case 'pr_opened':
         return (
           'Pull Request opened',
           p['prUrl']?.toString(),
-          Icons.merge_type,
+          PhosphorIcons.gitMerge(),
           Colors.green,
         );
       case 'followup':
         return (
           'Follow-up submitted',
           p['prompt']?.toString(),
-          Icons.reply_outlined,
+          PhosphorIcons.arrowBendUpLeft(),
           Colors.teal,
         );
       case 'answer':
         return (
           'Repository Answer',
           (p['answer'] ?? p['message'])?.toString(),
-          Icons.question_answer_outlined,
+          PhosphorIcons.chatCircle(),
           Colors.teal,
         );
       case 'error':
         return (
           'Error',
           p['message']?.toString() ?? 'Task error occurred',
-          Icons.error_outline,
+          PhosphorIcons.warningCircle(),
           Colors.red,
         );
       default:
         return (
           event.type,
           p['message']?.toString(),
-          Icons.bolt,
+          PhosphorIcons.arrowsClockwise(),
           Colors.grey,
         );
     }
@@ -116,9 +118,10 @@ class ActivityFeed extends StatelessWidget {
           leading: CircleAvatar(
             radius: 16,
             backgroundColor: color.withValues(alpha: 0.14),
-            child: Icon(icon, size: 16, color: color),
+            child: PhosphorIcon(icon, size: 16, color: color),
           ),
-          title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+          title:
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
           subtitle: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

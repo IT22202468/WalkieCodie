@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
+import '../../core/theme/app_theme.dart';
 import '../../providers/api_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/credentials_provider.dart';
 import '../../providers/repos_provider.dart';
 import '../../providers/tasks_provider.dart';
+import '../../widgets/codie_bot.dart';
 import '../../widgets/deployment_status_card.dart';
 import '../../widgets/prompt_input.dart';
 import '../../widgets/provider_badge.dart';
@@ -25,10 +29,11 @@ class DashboardScreen extends ConsumerWidget {
     final hasClaude = ref.watch(hasClaudeCredentialProvider);
     final hasGemini = ref.watch(hasGeminiCredentialProvider);
     final tasksAsync = ref.watch(tasksProvider);
+    final colorScheme = Theme.of(context).colorScheme;
 
     if (authState.status == AuthStatus.initial) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
+      return Scaffold(
+        body: Center(child: CodieBot(state: CodieState.idle, size: 72)),
       );
     }
 
@@ -36,21 +41,32 @@ class DashboardScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Row(
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.terminal, color: Colors.blueAccent),
-            SizedBox(width: 8),
-            Text('WalkieCodie'),
+            Hero(
+              tag: 'codie_bot_hero',
+              child: CodieBot(state: CodieState.idle, size: 28),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Text(
+              'WalkieCodie',
+              style: GoogleFonts.spaceGrotesk(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: colorScheme.primary,
+              ),
+            ),
           ],
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.bar_chart_outlined),
+            icon: PhosphorIcon(PhosphorIcons.chartBar()),
             tooltip: 'Usage & Alerts',
             onPressed: () => context.push('/usage'),
           ),
           IconButton(
-            icon: const Icon(Icons.refresh),
+            icon: PhosphorIcon(PhosphorIcons.arrowsClockwise()),
             tooltip: 'Refresh Status',
             onPressed: () {
               ref.invalidate(backendHealthProvider);
@@ -61,7 +77,7 @@ class DashboardScreen extends ConsumerWidget {
           ),
           if (user != null)
             IconButton(
-              icon: const Icon(Icons.logout),
+              icon: PhosphorIcon(PhosphorIcons.signOut()),
               tooltip: 'Sign Out',
               onPressed: () => ref.read(authStateProvider.notifier).signOut(),
             ),
@@ -75,116 +91,128 @@ class DashboardScreen extends ConsumerWidget {
           ref.invalidate(tasksProvider);
         },
         child: ListView(
-          padding: const EdgeInsets.all(16.0),
+          padding: const EdgeInsets.all(AppSpacing.base),
           children: [
             if (user != null) ...[
               Card(
-                elevation: 1,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 child: ListTile(
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.base,
+                    vertical: AppSpacing.xs,
+                  ),
                   leading: CircleAvatar(
-                    backgroundImage:
-                        user.avatarUrl != null ? NetworkImage(user.avatarUrl!) : null,
-                    child: user.avatarUrl == null ? const Icon(Icons.person) : null,
+                    backgroundImage: user.avatarUrl != null
+                        ? NetworkImage(user.avatarUrl!)
+                        : null,
+                    child: user.avatarUrl == null
+                        ? PhosphorIcon(PhosphorIcons.user())
+                        : null,
                   ),
                   title: Text(
                     '@${user.githubUsername}',
-                    style: const TextStyle(fontWeight: FontWeight.bold),
+                    style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                   subtitle: const Text('Connected with GitHub OAuth'),
                   trailing: TextButton.icon(
                     onPressed: () => context.push('/repos'),
-                    icon: const Icon(Icons.folder_open),
+                    icon: PhosphorIcon(PhosphorIcons.folder(), size: 18),
                     label: const Text('Pick Repo'),
                   ),
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: AppSpacing.base),
             ],
 
             // New Agent Task Prompt Composer
             PromptInputCard(
               connectedRepos: connectedReposAsync.asData?.value ?? const [],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: AppSpacing.base),
 
             // Tasks List Card
             Card(
-              elevation: 2,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               child: Padding(
-                padding: const EdgeInsets.all(16.0),
+                padding: const EdgeInsets.all(AppSpacing.base),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          'Agent Tasks',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                        ),
+                        Text('Agent Tasks', style: context.cardTitle),
                         IconButton(
-                          icon: const Icon(Icons.refresh, size: 18),
+                          icon: PhosphorIcon(
+                            PhosphorIcons.arrowsClockwise(),
+                            size: 18,
+                          ),
                           tooltip: 'Refresh Tasks',
                           onPressed: () => ref.invalidate(tasksProvider),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: AppSpacing.sm),
                     tasksAsync.when(
                       data: (tasks) {
                         if (tasks.isEmpty) {
-                          return const EmptyStateView(
-                            icon: Icons.rocket_launch_outlined,
+                          return CodieBotEmptyState(
+                            botState: CodieState.idle,
                             title: 'No agent tasks yet',
                             subtitle:
                                 'Pick Copilot, Claude, or Gemini above and submit a prompt to launch a remote coding run.',
                           );
                         }
-                        return Column(
-                          children: tasks.map((task) {
-                            return ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              title: Text(
-                                task.prompt,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                              subtitle: Padding(
-                                padding: const EdgeInsets.only(top: 6.0),
-                                child: Wrap(
-                                  spacing: 8,
-                                  runSpacing: 4,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
-                                    TaskStatusChip(status: task.status),
-                                    ProviderBadge(
-                                      provider: task.provider,
-                                      compact: true,
-                                    ),
-                                    if (task.repoFullName != null)
-                                      Text(
-                                        task.repoFullName!,
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: Colors.grey,
-                                        ),
-                                      ),
-                                  ],
+                        return AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 300),
+                          child: Column(
+                            key: ValueKey(tasks.length),
+                            children: tasks.map((task) {
+                              return ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: Text(
+                                  task.prompt,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
-                              ),
-                              trailing: const Icon(Icons.chevron_right),
-                              onTap: () => context.push('/task/${task.id}'),
-                            );
-                          }).toList(),
+                                subtitle: Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: Wrap(
+                                    spacing: AppSpacing.sm,
+                                    runSpacing: 4,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      TaskStatusChip(status: task.status),
+                                      ProviderBadge(
+                                        provider: task.provider,
+                                        compact: true,
+                                      ),
+                                      if (task.repoFullName != null)
+                                        Text(
+                                          task.repoFullName!,
+                                          style: context.bodyMuted.copyWith(
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                trailing: PhosphorIcon(PhosphorIcons.caretRight()),
+                                onTap: () => context.push('/task/${task.id}'),
+                              );
+                            }).toList(),
+                          ),
                         );
                       },
-                      loading: () => const Center(
-                        child: Padding(
-                          padding: EdgeInsets.all(8.0),
-                          child: CircularProgressIndicator(),
+                      loading: () => const Padding(
+                        padding: EdgeInsets.all(AppSpacing.sm),
+                        child: Center(
+                          child: CodieBot(
+                            state: CodieState.inProgress,
+                            size: 48,
+                          ),
                         ),
                       ),
                       error: (err, _) => ErrorStateCard(
@@ -197,41 +225,39 @@ class DashboardScreen extends ConsumerWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: AppSpacing.base),
 
             // Connected Repositories Card
             Card(
-              elevation: 1,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               child: Padding(
-                padding: const EdgeInsets.all(16.0),
+                padding: const EdgeInsets.all(AppSpacing.base),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
                       children: [
-                        const Expanded(
+                        Expanded(
                           child: Text(
                             'Repositories',
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                            style: context.cardTitle,
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: AppSpacing.sm),
                         FilledButton.tonalIcon(
                           onPressed: () => context.push('/repos'),
-                          icon: const Icon(Icons.add, size: 18),
+                          icon: PhosphorIcon(PhosphorIcons.plus(), size: 18),
                           label: const Text('Select Repo'),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: AppSpacing.md),
                     connectedReposAsync.when(
                       data: (repos) {
                         if (repos.isEmpty) {
-                          return const Text(
+                          return Text(
                             'No repository connected yet. Tap "Select Repo" to choose a repository and base branch.',
-                            style: TextStyle(color: Colors.grey),
+                            style: context.bodyMuted,
                           );
                         }
                         return Column(
@@ -239,17 +265,25 @@ class DashboardScreen extends ConsumerWidget {
                             final isSelected = selectedRepo?.id == repo.id;
                             return ListTile(
                               contentPadding: EdgeInsets.zero,
-                              leading: Icon(
-                                isSelected ? Icons.check_circle : Icons.book_outlined,
-                                color: isSelected ? Colors.green : Colors.blueAccent,
+                              leading: PhosphorIcon(
+                                isSelected
+                                    ? PhosphorIcons.checkCircle()
+                                    : PhosphorIcons.bookOpen(),
+                                color: isSelected
+                                    ? AppColors.success
+                                    : colorScheme.primary,
                               ),
                               title: Text(
                                 repo.fullName,
-                                style: const TextStyle(fontWeight: FontWeight.w600),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
-                              subtitle: Text('Base branch: ${repo.defaultBranch}'),
+                              subtitle: Text(
+                                'Base branch: ${repo.defaultBranch}',
+                              ),
                               trailing: IconButton(
-                                icon: const Icon(Icons.rocket_launch_outlined),
+                                icon: PhosphorIcon(PhosphorIcons.rocketLaunch()),
                                 tooltip: 'View Deployments',
                                 onPressed: () => _showRepoDeploymentsSheet(
                                   context,
@@ -257,16 +291,17 @@ class DashboardScreen extends ConsumerWidget {
                                   repo.defaultBranch,
                                 ),
                               ),
-                              onTap: () =>
-                                  ref.read(selectedRepoProvider.notifier).select(repo),
+                              onTap: () => ref
+                                  .read(selectedRepoProvider.notifier)
+                                  .select(repo),
                             );
                           }).toList(),
                         );
                       },
-                      loading: () => const Center(
-                        child: Padding(
-                          padding: EdgeInsets.all(8.0),
-                          child: CircularProgressIndicator(),
+                      loading: () => const Padding(
+                        padding: EdgeInsets.all(AppSpacing.sm),
+                        child: Center(
+                          child: CodieBot(state: CodieState.queued, size: 48),
                         ),
                       ),
                       error: (err, _) => ErrorStateCard(
@@ -279,97 +314,41 @@ class DashboardScreen extends ConsumerWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: AppSpacing.base),
 
             // Backend Service Health Check
             Card(
-              elevation: 1,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               child: Padding(
-                padding: const EdgeInsets.all(16.0),
+                padding: const EdgeInsets.all(AppSpacing.base),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Backend Service Health',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    healthAsync.when(
-                      data: (data) => Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.green.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: Colors.green.withValues(alpha: 0.3)),
+                    Text('Backend Service Health', style: context.cardTitle),
+                    const SizedBox(height: AppSpacing.md),
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 300),
+                      child: healthAsync.when(
+                        data: (data) => _HealthBanner(
+                          key: const ValueKey('healthy'),
+                          isHealthy: true,
+                          statusText:
+                              'Status: ${data['status']?.toString().toUpperCase()}',
+                          serviceText: 'Service: ${data['service']}',
+                          pingText: 'Ping: ${data['timestamp']}',
                         ),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.check_circle, color: Colors.green),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Status: ${data['status']?.toString().toUpperCase()}',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.green,
-                                    ),
-                                  ),
-                                  Text(
-                                    'Service: ${data['service']}',
-                                    style: const TextStyle(fontSize: 13),
-                                  ),
-                                  Text(
-                                    'Ping: ${data['timestamp']}',
-                                    style: const TextStyle(fontSize: 11, color: Colors.grey),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
+                        loading: () => const Padding(
+                          key: ValueKey('loading'),
+                          padding: EdgeInsets.all(AppSpacing.sm),
+                          child: Center(
+                            child: CodieBot(state: CodieState.queued, size: 44),
+                          ),
                         ),
-                      ),
-                      loading: () => const Center(
-                        child: Padding(
-                          padding: EdgeInsets.all(8.0),
-                          child: CircularProgressIndicator(),
-                        ),
-                      ),
-                      error: (err, stack) => Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.orange.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: Colors.orange.withValues(alpha: 0.3)),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.info_outline, color: Colors.orange),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text(
-                                    'Backend offline or unreachable',
-                                    style: TextStyle(
-                                        fontWeight: FontWeight.bold, color: Colors.orange),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    'Start backend with: pnpm dev:backend\n($err)',
-                                    style: const TextStyle(fontSize: 12, color: Colors.grey),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
+                        error: (err, _) => _HealthBanner(
+                          key: const ValueKey('unhealthy'),
+                          isHealthy: false,
+                          statusText: 'Backend offline or unreachable',
+                          serviceText: 'Start backend with: pnpm dev:backend',
+                          pingText: err.toString(),
                         ),
                       ),
                     ),
@@ -377,71 +356,45 @@ class DashboardScreen extends ConsumerWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: AppSpacing.base),
 
             // Provider Readiness
-            const Text(
-              'Supported Providers',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            ListTile(
-              leading: const CircleAvatar(
-                backgroundColor: Colors.black87,
-                child: Icon(Icons.code, color: Colors.white),
-              ),
-              title: const Text('GitHub Copilot Agent (Tasks API)'),
-              subtitle: Text(
-                hasCopilot
-                    ? 'Fine-grained PAT configured'
-                    : 'Tap to connect your fine-grained PAT',
-              ),
-              trailing: Chip(
-                label: Text(hasCopilot ? 'Connected' : 'Setup'),
-                backgroundColor: hasCopilot
-                    ? Colors.green.withValues(alpha: 0.15)
-                    : Colors.orange.withValues(alpha: 0.15),
-              ),
+            Text('Supported Providers', style: context.cardTitle),
+            const SizedBox(height: AppSpacing.sm),
+            _ProviderTile(
+              accentColor: colorScheme.onSurface,
+              avatarBg: colorScheme.onSurface.withValues(alpha: 0.85),
+              icon: PhosphorIcons.code(),
+              title: 'GitHub Copilot Agent (Tasks API)',
+              subtitle: hasCopilot
+                  ? 'Fine-grained PAT configured'
+                  : 'Tap to connect your fine-grained PAT',
+              isConnected: hasCopilot,
               onTap: () => context.push('/connect-copilot'),
             ),
-            ListTile(
-              leading: const CircleAvatar(
-                backgroundColor: Color(0xFFD97706),
-                child: Icon(Icons.auto_awesome, color: Colors.white),
-              ),
-              title: const Text('Claude Code Routines & Max'),
-              subtitle: Text(
-                hasClaude
-                    ? 'Claude Max (Routine/CLI) or API key active'
-                    : 'Tap to connect Claude Max (Routine/CLI) or API key',
-              ),
-              trailing: Chip(
-                label: Text(hasClaude ? 'Connected' : 'Setup'),
-                backgroundColor: hasClaude
-                    ? Colors.green.withValues(alpha: 0.15)
-                    : Colors.orange.withValues(alpha: 0.15),
-              ),
+            _ProviderTile(
+              accentColor: AppColors.claudeAmber,
+              avatarBg: AppColors.claudeAmber,
+              icon: PhosphorIcons.sparkle(),
+              title: 'Claude Code Routines & Max',
+              subtitle: hasClaude
+                  ? 'Claude Max (Routine/CLI) or API key active'
+                  : 'Tap to connect Claude Max (Routine/CLI) or API key',
+              isConnected: hasClaude,
               onTap: () => context.push('/connect-claude'),
             ),
-            ListTile(
-              leading: const CircleAvatar(
-                backgroundColor: Color(0xFF7C3AED),
-                child: Icon(Icons.diamond_outlined, color: Colors.white),
-              ),
-              title: const Text('Google Gemini (Antigravity)'),
-              subtitle: Text(
-                hasGemini
-                    ? 'Google AI Pro (agy CLI) active'
-                    : 'Tap to enable with your Google AI Pro account',
-              ),
-              trailing: Chip(
-                label: Text(hasGemini ? 'Connected' : 'Setup'),
-                backgroundColor: hasGemini
-                    ? Colors.green.withValues(alpha: 0.15)
-                    : Colors.orange.withValues(alpha: 0.15),
-              ),
+            _ProviderTile(
+              accentColor: AppColors.geminiPurple,
+              avatarBg: AppColors.geminiPurple,
+              icon: PhosphorIcons.diamond(),
+              title: 'Google Gemini (Antigravity)',
+              subtitle: hasGemini
+                  ? 'Google AI Pro (agy CLI) active'
+                  : 'Tap to enable with your Google AI Pro account',
+              isConnected: hasGemini,
               onTap: () => context.push('/connect-gemini'),
             ),
+            const SizedBox(height: AppSpacing.base),
           ],
         ),
       ),
@@ -457,7 +410,12 @@ class DashboardScreen extends ConsumerWidget {
       context: context,
       isScrollControlled: true,
       builder: (_) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.base,
+          AppSpacing.base,
+          AppSpacing.base,
+          28,
+        ),
         child: Consumer(
           builder: (sheetContext, sheetRef, _) {
             final args = (fullName: fullName, ref: defaultBranch);
@@ -472,6 +430,110 @@ class DashboardScreen extends ConsumerWidget {
           },
         ),
       ),
+    );
+  }
+}
+
+class _HealthBanner extends StatelessWidget {
+  final bool isHealthy;
+  final String statusText;
+  final String serviceText;
+  final String pingText;
+
+  const _HealthBanner({
+    super.key,
+    required this.isHealthy,
+    required this.statusText,
+    required this.serviceText,
+    required this.pingText,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color = isHealthy ? AppColors.success : AppColors.warning;
+
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        children: [
+          PhosphorIcon(
+            isHealthy ? PhosphorIcons.checkCircle() : PhosphorIcons.info(),
+            color: color,
+          ),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  statusText,
+                  style: TextStyle(fontWeight: FontWeight.w600, color: color),
+                ),
+                Text(serviceText, style: const TextStyle(fontSize: 13)),
+                Text(
+                  pingText,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.onSurface.withValues(alpha: 0.5),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ProviderTile extends StatelessWidget {
+  final Color accentColor;
+  final Color avatarBg;
+  final PhosphorIconData icon;
+  final String title;
+  final String subtitle;
+  final bool isConnected;
+  final VoidCallback onTap;
+
+  const _ProviderTile({
+    required this.accentColor,
+    required this.avatarBg,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.isConnected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading: CircleAvatar(
+        backgroundColor: avatarBg,
+        child: PhosphorIcon(icon, color: Colors.white, size: 20),
+      ),
+      title: Text(title),
+      subtitle: Text(subtitle),
+      trailing: Chip(
+        label: Text(isConnected ? 'Connected' : 'Setup'),
+        backgroundColor: isConnected
+            ? AppColors.success.withValues(alpha: 0.15)
+            : AppColors.warning.withValues(alpha: 0.15),
+        labelStyle: TextStyle(
+          color: isConnected ? AppColors.success : AppColors.warning,
+          fontWeight: FontWeight.w600,
+          fontSize: 12,
+        ),
+        side: BorderSide.none,
+      ),
+      onTap: onTap,
     );
   }
 }

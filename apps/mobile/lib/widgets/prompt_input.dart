@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import '../models/provider_models.dart';
 import '../models/repo_model.dart';
 import '../models/task_model.dart';
@@ -194,21 +195,21 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
               width: double.infinity,
               child: SegmentedButton<String>(
                 showSelectedIcon: false,
-                segments: const [
+                segments: [
                   ButtonSegment<String>(
                     value: githubCopilotProviderId,
-                    icon: Icon(Icons.code, size: 16),
-                    label: Text('Copilot'),
+                    icon: PhosphorIcon(PhosphorIcons.code(), size: 16),
+                    label: const Text('Copilot'),
                   ),
                   ButtonSegment<String>(
                     value: claudeRoutineProviderId,
-                    icon: Icon(Icons.auto_awesome, size: 16),
-                    label: Text('Claude'),
+                    icon: PhosphorIcon(PhosphorIcons.sparkle(), size: 16),
+                    label: const Text('Claude'),
                   ),
                   ButtonSegment<String>(
                     value: geminiAntigravityProviderId,
-                    icon: Icon(Icons.diamond_outlined, size: 16),
-                    label: Text('Gemini'),
+                    icon: PhosphorIcon(PhosphorIcons.diamond(), size: 16),
+                    label: const Text('Gemini'),
                   ),
                 ],
                 selected: {selectedProvider},
@@ -237,7 +238,7 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
               const SizedBox(height: 12),
               FilledButton.icon(
                 onPressed: () => context.push(meta.connectRoute),
-                icon: const Icon(Icons.key),
+                icon: PhosphorIcon(PhosphorIcons.signIn()),
                 label: Text(meta.connectCta),
               ),
             ] else if (activeRepo == null) ...[
@@ -248,14 +249,14 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
               const SizedBox(height: 12),
               FilledButton.icon(
                 onPressed: () => context.push('/repos'),
-                icon: const Icon(Icons.folder_open),
+                icon: PhosphorIcon(PhosphorIcons.folder()),
                 label: const Text('Select Repository'),
               ),
             ] else ...[
               Row(
                 children: [
-                  const Icon(
-                    Icons.book_outlined,
+                  PhosphorIcon(
+                    PhosphorIcons.bookOpen(),
                     size: 16,
                     color: Colors.blueAccent,
                   ),
@@ -297,7 +298,7 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
                       visualDensity: VisualDensity.compact,
                       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       label: const Text('Ask Repo', style: TextStyle(fontSize: 12)),
-                      avatar: const Icon(Icons.question_answer_outlined, size: 14),
+                      avatar: PhosphorIcon(PhosphorIcons.chatCircle(), size: 14),
                       selected: isAskMode,
                       onSelected: createState.isSubmitting || validContinueId != null
                           ? null
@@ -457,10 +458,10 @@ class _PromptInputCardState extends ConsumerState<PromptInputCard> {
                         height: 18,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : Icon(
+                    : PhosphorIcon(
                         isAskMode
-                            ? Icons.question_answer_outlined
-                            : Icons.send,
+                            ? PhosphorIcons.chatCircle()
+                            : PhosphorIcons.paperPlaneRight(),
                       ),
                 label: Text(
                   createState.isSubmitting

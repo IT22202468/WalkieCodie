@@ -2,15 +2,14 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/ui/app_messenger.dart';
 import '../../providers/credentials_provider.dart';
+import '../../widgets/provider_icon.dart';
 
-enum _ClaudeAuthMode {
-  routine,
-  maxCli,
-  apiKey,
-}
+enum _ClaudeAuthMode { routine, maxCli, apiKey }
 
 class ConnectClaudeScreen extends ConsumerStatefulWidget {
   const ConnectClaudeScreen({super.key});
@@ -63,10 +62,7 @@ class _ConnectClaudeScreenState extends ConsumerState<ConnectClaudeScreen> {
           'token': _routineTokenController.text.trim(),
         });
       case _ClaudeAuthMode.maxCli:
-        secret = jsonEncode({
-          'mode': 'claude_cli',
-          'model': _selectedCliModel,
-        });
+        secret = jsonEncode({'mode': 'claude_cli', 'model': _selectedCliModel});
       case _ClaudeAuthMode.apiKey:
         secret = _apiKeyController.text.trim();
     }
@@ -114,90 +110,109 @@ class _ConnectClaudeScreenState extends ConsumerState<ConnectClaudeScreen> {
   Widget build(BuildContext context) {
     final formState = ref.watch(credentialActionsProvider);
     final hasClaude = ref.watch(hasClaudeCredentialProvider);
+    final colorScheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Connect Claude Code'),
-      ),
+      appBar: AppBar(title: const Text('Connect Claude Code')),
       body: ListView(
-        padding: const EdgeInsets.all(16.0),
+        padding: const EdgeInsets.all(AppSpacing.base),
         children: [
-          Card(
-            elevation: 1,
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          // ---- Provider identity header ----
+          Center(
             child: Padding(
-              padding: const EdgeInsets.all(16.0),
+              padding: const EdgeInsets.only(bottom: AppSpacing.base),
+              child: ProviderIcon(
+                provider: claudeRoutineProviderId,
+                size: 64,
+              ),
+            ),
+          ),
+
+          // ---- Info card ----
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.base),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.auto_awesome, color: Color(0xFFD97706)),
-                      const SizedBox(width: 8),
-                      const Expanded(
+                      PhosphorIcon(
+                        PhosphorIcons.sparkle(),
+                        color: AppColors.claudeAmber,
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
                         child: Text(
                           'Run Tasks with Claude Code',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                          ),
+                          style: context.cardTitle,
                         ),
                       ),
                       if (hasClaude)
                         Chip(
                           label: const Text('Connected'),
-                          backgroundColor: Colors.green.withValues(alpha: 0.15),
+                          backgroundColor: AppColors.success.withValues(
+                            alpha: 0.15,
+                          ),
+                          labelStyle: TextStyle(
+                            color: AppColors.success,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12,
+                          ),
+                          side: BorderSide.none,
                         ),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    _modeDescription(_mode),
-                    style: const TextStyle(color: Colors.grey),
-                  ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(_modeDescription(_mode), style: context.bodyMuted),
+                  const SizedBox(height: AppSpacing.md),
                   if (_mode == _ClaudeAuthMode.routine)
                     OutlinedButton.icon(
                       onPressed: () =>
                           _openExternal('https://claude.ai/code/routines'),
-                      icon: const Icon(Icons.open_in_new, size: 18),
+                      icon: PhosphorIcon(PhosphorIcons.arrowSquareOut(), size: 18),
                       label: const Text('Open Claude Routines (Max)'),
                     )
                   else if (_mode == _ClaudeAuthMode.apiKey)
                     OutlinedButton.icon(
-                      onPressed: () =>
-                          _openExternal('https://console.anthropic.com/settings/keys'),
-                      icon: const Icon(Icons.open_in_new, size: 18),
+                      onPressed: () => _openExternal(
+                        'https://console.anthropic.com/settings/keys',
+                      ),
+                      icon: PhosphorIcon(PhosphorIcons.arrowSquareOut(), size: 18),
                       label: const Text('Get Anthropic API Key'),
                     )
                   else
-                    const Text(
+                    Text(
                       'Terminal login check: backend verifies "claude auth status" automatically on save.',
-                      style: TextStyle(fontSize: 12.5, color: Colors.grey),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: colorScheme.onSurface.withValues(alpha: 0.5),
+                      ),
                     ),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: AppSpacing.base),
+
+          // ---- Mode selector ----
           SegmentedButton<_ClaudeAuthMode>(
             showSelectedIcon: false,
-            segments: const [
+            segments: [
               ButtonSegment<_ClaudeAuthMode>(
                 value: _ClaudeAuthMode.routine,
-                icon: Icon(Icons.webhook, size: 16),
-                label: Text('Routine'),
+                icon: PhosphorIcon(PhosphorIcons.webhooksLogo(), size: 16),
+                label: const Text('Routine'),
               ),
               ButtonSegment<_ClaudeAuthMode>(
                 value: _ClaudeAuthMode.maxCli,
-                icon: Icon(Icons.terminal, size: 16),
-                label: Text('Max CLI'),
+                icon: PhosphorIcon(PhosphorIcons.terminal(), size: 16),
+                label: const Text('Max CLI'),
               ),
               ButtonSegment<_ClaudeAuthMode>(
                 value: _ClaudeAuthMode.apiKey,
-                icon: Icon(Icons.vpn_key_outlined, size: 16),
-                label: Text('API Key'),
+                icon: PhosphorIcon(PhosphorIcons.key(), size: 16),
+                label: const Text('API Key'),
               ),
             ],
             selected: {_mode},
@@ -207,7 +222,9 @@ class _ConnectClaudeScreenState extends ConsumerState<ConnectClaudeScreen> {
                     setState(() => _mode = selection.first);
                   },
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: AppSpacing.base),
+
+          // ---- Form fields ----
           Form(
             key: _formKey,
             child: Column(
@@ -224,14 +241,11 @@ class _ConnectClaudeScreenState extends ConsumerState<ConnectClaudeScreen> {
                           ? 'Replace Anthropic API Key'
                           : 'Anthropic API Key',
                       hintText: 'sk-ant-api03-...',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
                       suffixIcon: IconButton(
-                        icon: Icon(
+                        icon: PhosphorIcon(
                           _obscureSecret
-                              ? Icons.visibility
-                              : Icons.visibility_off,
+                              ? PhosphorIcons.eye()
+                              : PhosphorIcons.eyeSlash(),
                         ),
                         onPressed: () =>
                             setState(() => _obscureSecret = !_obscureSecret),
@@ -253,12 +267,9 @@ class _ConnectClaudeScreenState extends ConsumerState<ConnectClaudeScreen> {
                     controller: _routineIdController,
                     autocorrect: false,
                     enableSuggestions: false,
-                    decoration: InputDecoration(
+                    decoration: const InputDecoration(
                       labelText: 'Claude Routine Trigger ID',
                       hintText: 'trig_01...',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
                     ),
                     validator: (value) {
                       if ((value?.trim() ?? '').isEmpty) {
@@ -267,7 +278,7 @@ class _ConnectClaudeScreenState extends ConsumerState<ConnectClaudeScreen> {
                       return null;
                     },
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: AppSpacing.md),
                   TextFormField(
                     controller: _routineTokenController,
                     obscureText: _obscureSecret,
@@ -276,14 +287,11 @@ class _ConnectClaudeScreenState extends ConsumerState<ConnectClaudeScreen> {
                     decoration: InputDecoration(
                       labelText: 'Routine Bearer Token',
                       hintText: 'sk-ant-oat01-...',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
                       suffixIcon: IconButton(
-                        icon: Icon(
+                        icon: PhosphorIcon(
                           _obscureSecret
-                              ? Icons.visibility
-                              : Icons.visibility_off,
+                              ? PhosphorIcons.eye()
+                              : PhosphorIcons.eyeSlash(),
                         ),
                         onPressed: () =>
                             setState(() => _obscureSecret = !_obscureSecret),
@@ -300,11 +308,8 @@ class _ConnectClaudeScreenState extends ConsumerState<ConnectClaudeScreen> {
                   DropdownButtonFormField<String>(
                     initialValue: _selectedCliModel,
                     isExpanded: true,
-                    decoration: InputDecoration(
+                    decoration: const InputDecoration(
                       labelText: 'Claude Max CLI Model',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
                     ),
                     items: _cliModels
                         .map(
@@ -325,23 +330,28 @@ class _ConnectClaudeScreenState extends ConsumerState<ConnectClaudeScreen> {
                             }
                           },
                   ),
+
+                // ---- Error ----
                 if (formState.errorMessage != null) ...[
-                  const SizedBox(height: 12),
+                  const SizedBox(height: AppSpacing.md),
                   Container(
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.all(AppSpacing.md),
                     decoration: BoxDecoration(
-                      color: Colors.red.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(8),
-                      border:
-                          Border.all(color: Colors.red.withValues(alpha: 0.3)),
+                      color: AppColors.error.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                      border: Border.all(
+                        color: AppColors.error.withValues(alpha: 0.3),
+                      ),
                     ),
                     child: Text(
                       formState.errorMessage!,
-                      style: const TextStyle(color: Colors.red, fontSize: 13),
+                      style: TextStyle(color: AppColors.error, fontSize: 13),
                     ),
                   ),
                 ],
-                const SizedBox(height: 16),
+                const SizedBox(height: AppSpacing.base),
+
+                // ---- Submit ----
                 FilledButton.icon(
                   onPressed: formState.isSubmitting ? null : _submit,
                   icon: formState.isSubmitting
@@ -350,28 +360,30 @@ class _ConnectClaudeScreenState extends ConsumerState<ConnectClaudeScreen> {
                           height: 18,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Icons.lock_outline),
+                      : PhosphorIcon(PhosphorIcons.lockKey()),
                   label: Text(
                     formState.isSubmitting
                         ? 'Validating & Saving...'
                         : (_mode == _ClaudeAuthMode.maxCli
-                            ? 'Enable Claude Max (CLI)'
-                            : (hasClaude
-                                ? 'Update Claude Credential'
-                                : 'Save & Connect Claude')),
+                              ? 'Enable Claude Max (CLI)'
+                              : (hasClaude
+                                    ? 'Update Claude Credential'
+                                    : 'Save & Connect Claude')),
                   ),
                   style: FilledButton.styleFrom(
                     minimumSize: const Size(double.infinity, 48),
                   ),
                 ),
+
+                // ---- Disconnect ----
                 if (hasClaude) ...[
-                  const SizedBox(height: 12),
+                  const SizedBox(height: AppSpacing.md),
                   TextButton.icon(
                     onPressed: formState.isSubmitting ? null : _disconnect,
-                    icon: const Icon(Icons.link_off, color: Colors.red),
-                    label: const Text(
+                    icon: PhosphorIcon(PhosphorIcons.linkBreak(), color: AppColors.error),
+                    label: Text(
                       'Disconnect Claude',
-                      style: TextStyle(color: Colors.red),
+                      style: TextStyle(color: AppColors.error),
                     ),
                   ),
                 ],

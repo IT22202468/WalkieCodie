@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/ui/app_messenger.dart';
 import '../../core/utils/url_validator.dart';
 import '../../models/task_event_model.dart';
@@ -11,6 +13,7 @@ import '../../providers/api_provider.dart';
 import '../../providers/credentials_provider.dart';
 import '../../providers/tasks_provider.dart';
 import '../../widgets/activity_feed.dart';
+import '../../widgets/codie_bot.dart';
 import '../../widgets/deployment_status_card.dart';
 import '../../widgets/diff_viewer.dart';
 import '../../widgets/provider_badge.dart';
@@ -52,7 +55,9 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
     }
 
     if (type == 'task_update') {
-      final base = _liveDetail ?? ref.read(taskDetailProvider(widget.taskId)).asData?.value;
+      final base =
+          _liveDetail ??
+          ref.read(taskDetailProvider(widget.taskId)).asData?.value;
       final existingEvents = base?.events ?? const <TaskEventModel>[];
       final existingIds = existingEvents.map((e) => e.id).toSet();
 
@@ -85,7 +90,10 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
       final synced = await ref.read(apiClientProvider).syncTask(widget.taskId);
       if (mounted) {
         setState(() {
-          _liveDetail = TaskDetailData(task: synced.task, events: synced.events);
+          _liveDetail = TaskDetailData(
+            task: synced.task,
+            events: synced.events,
+          );
         });
       }
       ref.invalidate(taskDetailProvider(widget.taskId));
@@ -107,7 +115,11 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
     if (uri != null) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     } else if (mounted) {
-      showAppSnackBar(context, 'Blocked unsafe pull request URL.', isError: true);
+      showAppSnackBar(
+        context,
+        'Blocked unsafe pull request URL.',
+        isError: true,
+      );
     }
   }
 
@@ -131,8 +143,9 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
         if (msg != null && msg.isNotEmpty) return msg;
       }
       if (event.type == 'status_change' && event.payload['to'] == 'failed') {
-        final direct =
-            (event.payload['message'] ?? event.payload['note'])?.toString().trim();
+        final direct = (event.payload['message'] ?? event.payload['note'])
+            ?.toString()
+            .trim();
         if (direct != null && direct.isNotEmpty) return direct;
         final log = event.payload['activityLog'];
         if (log is List) {
@@ -156,7 +169,8 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
             .trim();
         if (msg != null && msg.isNotEmpty) return msg;
       }
-      if (event.type == 'status_change' && event.payload['activityLog'] is List) {
+      if (event.type == 'status_change' &&
+          event.payload['activityLog'] is List) {
         final log = event.payload['activityLog'] as List;
         for (final entry in log.reversed) {
           if (entry is Map && entry['type'] == 'answer') {
@@ -234,9 +248,14 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
 
     if (selectedMethod == null || !mounted) return;
 
-    final loadedHeadSha =
-        ref.read(taskDiffProvider(task.id)).asData?.value.headSha;
-    final ok = await ref.read(taskActionProvider.notifier).approve(
+    final loadedHeadSha = ref
+        .read(taskDiffProvider(task.id))
+        .asData
+        ?.value
+        .headSha;
+    final ok = await ref
+        .read(taskActionProvider.notifier)
+        .approve(
           task.id,
           mergeMethod: selectedMethod,
           expectedHeadSha: loadedHeadSha,
@@ -245,7 +264,9 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
     if (ok && mounted) {
       showAppSnackBar(
         context,
-        task.prUrl != null ? 'PR merged and task approved!' : 'Task marked completed.',
+        task.prUrl != null
+            ? 'PR merged and task approved!'
+            : 'Task marked completed.',
       );
     }
   }
@@ -254,8 +275,8 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
     final hint = task.provider == claudeRoutineProviderId
         ? 'Sends a follow-up message directly into the Claude session.'
         : task.provider == geminiAntigravityProviderId
-            ? 'Runs another Antigravity turn on your branch and updates the PR.'
-            : 'Posts an @copilot comment on the pull request to request another iteration.';
+        ? 'Runs another Antigravity turn on your branch and updates the PR.'
+        : 'Posts an @copilot comment on the pull request to request another iteration.';
 
     final prompt = await showModalBottomSheet<String>(
       context: context,
@@ -265,11 +286,15 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
 
     if (prompt == null || prompt.isEmpty || !mounted) return;
 
-    final ok = await ref.read(taskActionProvider.notifier).sendFollowup(task.id, prompt);
+    final ok = await ref
+        .read(taskActionProvider.notifier)
+        .sendFollowup(task.id, prompt);
     if (ok && mounted) {
       showAppSnackBar(
         context,
-        task.prUrl != null ? 'Follow-up posted to PR.' : 'Follow-up sent to agent.',
+        task.prUrl != null
+            ? 'Follow-up posted to PR.'
+            : 'Follow-up sent to agent.',
       );
     }
   }
@@ -288,7 +313,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
             child: const Text('Keep Running'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            style: FilledButton.styleFrom(backgroundColor: AppColors.error),
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: const Text('Cancel Task'),
           ),
@@ -318,36 +343,44 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
     final resolvedDetailAsync = _liveDetail != null
         ? AsyncValue.data(_liveDetail!)
         : detailAsync;
+    final colorScheme = Theme.of(context).colorScheme;
 
     return Scaffold(
       appBar: AppBar(
         title: Row(
           children: [
             const Flexible(
-              child: Text(
-                'Task Detail',
-                overflow: TextOverflow.ellipsis,
-              ),
+              child: Text('Task Detail', overflow: TextOverflow.ellipsis),
             ),
             if (streamAsync.hasValue) ...[
-              const SizedBox(width: 8),
+              const SizedBox(width: AppSpacing.sm),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.green.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm,
+                  vertical: 2,
                 ),
-                child: const Row(
+                decoration: BoxDecoration(
+                  color: AppColors.success.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                ),
+                child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.circle, size: 8, color: Colors.green),
-                    SizedBox(width: 4),
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: const BoxDecoration(
+                        color: AppColors.success,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
                     Text(
                       'Live',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
-                        color: Colors.green,
+                        color: AppColors.success,
                       ),
                     ),
                   ],
@@ -364,7 +397,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                     height: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Icon(Icons.sync),
+                : PhosphorIcon(PhosphorIcons.arrowsClockwise()),
             tooltip: 'Sync Status',
             onPressed: _isSyncing ? null : _syncNow,
           ),
@@ -378,28 +411,38 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
           final isRetryable = _isRetryable(task.status);
           final statusHint = _providerStatusHint(task);
           final answerText = _extractAnswerText(detail.events);
-          final failureMessage =
-              isRetryable ? _extractFailureMessage(detail.events) : null;
+          final failureMessage = isRetryable
+              ? _extractFailureMessage(detail.events)
+              : null;
+
           return RefreshIndicator(
             onRefresh: _syncNow,
             child: ListView(
-              padding: const EdgeInsets.all(16.0),
+              padding: const EdgeInsets.all(AppSpacing.base),
               children: [
+                // ---- Main task status card ----
                 Card(
-                  elevation: 2,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
                   child: Padding(
-                    padding: const EdgeInsets.all(16.0),
+                    padding: const EdgeInsets.all(AppSpacing.base),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        Center(
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 400),
+                            child: CodieBot(
+                              key: ValueKey(task.status),
+                              state: CodieState.fromTaskStatus(task.status),
+                              size: 80,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: AppSpacing.md),
                         SizedBox(
                           width: double.infinity,
                           child: Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
+                            spacing: AppSpacing.sm,
+                            runSpacing: AppSpacing.sm,
                             alignment: WrapAlignment.spaceBetween,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
@@ -408,7 +451,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                             ],
                           ),
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: AppSpacing.sm),
                         Wrap(
                           spacing: 6,
                           runSpacing: 6,
@@ -417,16 +460,17 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                               visualDensity: VisualDensity.compact,
                               materialTapTargetSize:
                                   MaterialTapTargetSize.shrinkWrap,
-                              avatar: Icon(
+                              avatar: PhosphorIcon(
                                 task.mode == 'ask'
-                                    ? Icons.question_answer_outlined
-                                    : Icons.edit_outlined,
+                                    ? PhosphorIcons.chatCircle()
+                                    : PhosphorIcons.pencilSimple(),
                                 size: 14,
                               ),
                               label: Text(
                                 task.mode == 'ask' ? 'Ask Repo' : 'Edit Code',
                                 style: const TextStyle(fontSize: 12),
                               ),
+                              side: BorderSide.none,
                             ),
                             Chip(
                               visualDensity: VisualDensity.compact,
@@ -436,6 +480,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                 _effortLabel(task.effort),
                                 style: const TextStyle(fontSize: 12),
                               ),
+                              side: BorderSide.none,
                             ),
                             if (task.model != null && task.model!.isNotEmpty)
                               Chip(
@@ -446,47 +491,66 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                   task.model!,
                                   style: const TextStyle(fontSize: 12),
                                 ),
+                                side: BorderSide.none,
                               ),
                           ],
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: AppSpacing.md),
                         if (task.repoFullName != null) ...[
                           Row(
                             children: [
-                              const Icon(Icons.book_outlined, size: 16),
+                              PhosphorIcon(
+                                PhosphorIcons.bookOpen(),
+                                size: 16,
+                                color: colorScheme.onSurface.withValues(
+                                  alpha: 0.6,
+                                ),
+                              ),
                               const SizedBox(width: 6),
                               Expanded(
                                 child: Text(
                                   task.repoFullName!,
-                                  style: const TextStyle(fontWeight: FontWeight.w600),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: AppSpacing.sm),
                         ],
                         Text(
                           task.prompt,
-                          style: const TextStyle(fontSize: 16),
+                          style: const TextStyle(fontSize: 15, height: 1.5),
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: AppSpacing.md),
                         Text(
                           'Provider Task ID: ${task.providerTaskId}',
-                          style: const TextStyle(fontSize: 12, color: Colors.grey),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colorScheme.onSurface.withValues(
+                              alpha: 0.45,
+                            ),
+                          ),
                         ),
                         if (statusHint != null) ...[
-                          const SizedBox(height: 10),
+                          const SizedBox(height: AppSpacing.sm + 2),
                           Container(
                             width: double.infinity,
-                            padding: const EdgeInsets.all(10),
+                            padding: const EdgeInsets.all(AppSpacing.sm + 2),
                             decoration: BoxDecoration(
-                              color: Colors.blueAccent.withValues(alpha: 0.08),
-                              borderRadius: BorderRadius.circular(8),
+                              color: colorScheme.primaryContainer.withValues(
+                                alpha: 0.5,
+                              ),
+                              borderRadius: BorderRadius.circular(AppRadius.sm),
                             ),
                             child: Text(
                               statusHint,
-                              style: const TextStyle(fontSize: 12.5),
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: colorScheme.onPrimaryContainer,
+                              ),
                             ),
                           ),
                         ],
@@ -494,77 +558,69 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                     ),
                   ),
                 ),
+
+                // ---- Active task actions ----
                 if (!isTerminal) ...[
-                  const SizedBox(height: 12),
+                  const SizedBox(height: AppSpacing.md),
                   Card(
-                    elevation: 1,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
                     child: Padding(
-                      padding: const EdgeInsets.all(14.0),
+                      padding: const EdgeInsets.all(AppSpacing.base - 2),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const Text(
-                            'Actions',
-                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                          ),
+                          Text('Actions', style: context.cardTitle),
                           if (actionState.errorMessage != null) ...[
-                            const SizedBox(height: 8),
-                            Container(
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: Colors.red.withValues(alpha: 0.1),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: Colors.red.withValues(alpha: 0.3),
-                                ),
-                              ),
-                              child: Text(
-                                actionState.errorMessage!,
-                                style: const TextStyle(color: Colors.red, fontSize: 13),
-                              ),
-                            ),
+                            const SizedBox(height: AppSpacing.sm),
+                            _ErrorBanner(message: actionState.errorMessage!),
                           ],
-                          const SizedBox(height: 10),
+                          const SizedBox(height: AppSpacing.sm + 2),
                           Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
+                            spacing: AppSpacing.sm,
+                            runSpacing: AppSpacing.sm,
                             children: [
                               if (task.mode != 'ask')
                                 FilledButton.icon(
                                   onPressed: actionState.isRunning
                                       ? null
                                       : () => _handleApprove(task),
-                                  icon: const Icon(Icons.check_circle_outline, size: 18),
+                                  icon: PhosphorIcon(
+                                    PhosphorIcons.checkCircle(),
+                                    size: 18,
+                                  ),
                                   label: Text(
-                                    task.prUrl != null ? 'Approve & Merge' : 'Approve',
+                                    task.prUrl != null
+                                        ? 'Approve & Merge'
+                                        : 'Approve',
                                   ),
                                 ),
                               if (task.mode != 'ask' &&
                                   (task.prUrl != null ||
-                                      task.provider == claudeRoutineProviderId ||
-                                      task.provider == geminiAntigravityProviderId))
+                                      task.provider ==
+                                          claudeRoutineProviderId ||
+                                      task.provider ==
+                                          geminiAntigravityProviderId))
                                 FilledButton.tonalIcon(
                                   onPressed: actionState.isRunning
                                       ? null
                                       : () => _handleFollowup(task),
-                                  icon: const Icon(Icons.reply_outlined, size: 18),
+                                  icon: PhosphorIcon(
+                                    PhosphorIcons.arrowBendUpLeft(),
+                                    size: 18,
+                                  ),
                                   label: const Text('Follow-up'),
                                 ),
                               OutlinedButton.icon(
                                 onPressed: actionState.isRunning
                                     ? null
                                     : () => _handleCancel(task),
-                                icon: const Icon(
-                                  Icons.cancel_outlined,
+                                icon: PhosphorIcon(
+                                  PhosphorIcons.xCircle(),
                                   size: 18,
-                                  color: Colors.red,
+                                  color: AppColors.error,
                                 ),
-                                label: const Text(
+                                label: Text(
                                   'Cancel Task',
-                                  style: TextStyle(color: Colors.red),
+                                  style: TextStyle(color: AppColors.error),
                                 ),
                               ),
                             ],
@@ -574,45 +630,49 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                     ),
                   ),
                 ],
+
+                // ---- Retryable task card ----
                 if (isRetryable) ...[
-                  const SizedBox(height: 12),
+                  const SizedBox(height: AppSpacing.md),
                   Card(
-                    elevation: 1,
-                    color: Colors.red.withValues(alpha: 0.06),
+                    color: AppColors.error.withValues(alpha: 0.06),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      side: BorderSide(color: Colors.red.withValues(alpha: 0.25)),
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                      side: BorderSide(
+                        color: AppColors.error.withValues(alpha: 0.25),
+                      ),
                     ),
                     child: Padding(
-                      padding: const EdgeInsets.all(14.0),
+                      padding: const EdgeInsets.all(AppSpacing.base - 2),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           if (failureMessage != null) ...[
                             Text(
                               failureMessage,
-                              style: const TextStyle(
-                                color: Colors.red,
+                              style: TextStyle(
+                                color: AppColors.error,
                                 fontSize: 13,
                               ),
                             ),
-                            const SizedBox(height: 10),
+                            const SizedBox(height: AppSpacing.sm + 2),
                           ],
                           if (actionState.errorMessage != null) ...[
                             Text(
                               actionState.errorMessage!,
-                              style: const TextStyle(
-                                color: Colors.red,
+                              style: TextStyle(
+                                color: AppColors.error,
                                 fontSize: 13,
                               ),
                             ),
-                            const SizedBox(height: 10),
+                            const SizedBox(height: AppSpacing.sm + 2),
                           ],
                           FilledButton.icon(
                             onPressed: actionState.isRunning
                                 ? null
                                 : () => _handleRetry(task),
-                            icon: actionState.isRunning &&
+                            icon:
+                                actionState.isRunning &&
                                     actionState.activeAction == 'retry'
                                 ? const SizedBox(
                                     width: 18,
@@ -621,7 +681,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                       strokeWidth: 2,
                                     ),
                                   )
-                                : const Icon(Icons.replay),
+                                : PhosphorIcon(PhosphorIcons.arrowCounterClockwise()),
                             label: Text(
                               actionState.isRunning &&
                                       actionState.activeAction == 'retry'
@@ -634,69 +694,86 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                     ),
                   ),
                 ],
+
+                // ---- PR card ----
                 if (task.prUrl != null) ...[
-                  const SizedBox(height: 12),
+                  const SizedBox(height: AppSpacing.md),
                   Card(
-                    elevation: 1,
-                    color: Colors.green.withValues(alpha: 0.08),
+                    color: AppColors.success.withValues(alpha: 0.08),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      side: BorderSide(color: Colors.green.withValues(alpha: 0.3)),
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                      side: BorderSide(
+                        color: AppColors.success.withValues(alpha: 0.3),
+                      ),
                     ),
                     child: ListTile(
-                      leading: const Icon(Icons.merge_type, color: Colors.green),
+                      leading: PhosphorIcon(
+                        PhosphorIcons.gitMerge(),
+                        color: AppColors.success,
+                      ),
                       title: const Text(
                         'Pull Request Ready',
-                        style: TextStyle(fontWeight: FontWeight.bold),
+                        style: TextStyle(fontWeight: FontWeight.w700),
                       ),
                       subtitle: Text(
                         task.prUrl!,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      trailing: const Icon(Icons.open_in_new),
+                      trailing: PhosphorIcon(PhosphorIcons.arrowSquareOut()),
                       onTap: () => _openPrUrl(task.prUrl!),
                     ),
                   ),
                   if (task.mode != 'ask') ...[
-                    const SizedBox(height: 12),
+                    const SizedBox(height: AppSpacing.md),
                     DeploymentStatusCard(
-                      deploymentAsync: ref.watch(taskDeploymentsProvider(widget.taskId)),
-                      onRefresh: () =>
-                          ref.invalidate(taskDeploymentsProvider(widget.taskId)),
+                      deploymentAsync: ref.watch(
+                        taskDeploymentsProvider(widget.taskId),
+                      ),
+                      onRefresh: () => ref.invalidate(
+                        taskDeploymentsProvider(widget.taskId),
+                      ),
                     ),
                   ],
-                  const SizedBox(height: 16),
+                  const SizedBox(height: AppSpacing.base),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        'Changes (PR Diff)',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                      ),
+                      Text('Changes (PR Diff)', style: context.cardTitle),
                       IconButton(
-                        icon: const Icon(Icons.refresh, size: 18),
+                        icon: PhosphorIcon(PhosphorIcons.arrowsClockwise(), size: 18),
                         tooltip: 'Reload Diff',
-                        onPressed: () => ref.invalidate(taskDiffProvider(widget.taskId)),
+                        onPressed: () =>
+                            ref.invalidate(taskDiffProvider(widget.taskId)),
                       ),
                     ],
                   ),
                   const SizedBox(height: 6),
-                  ref.watch(taskDiffProvider(widget.taskId)).when(
+                  ref
+                      .watch(taskDiffProvider(widget.taskId))
+                      .when(
                         data: (diff) => DiffViewer(diff: diff),
-                        loading: () => const Card(
-                          child: Padding(
-                            padding: EdgeInsets.all(20.0),
-                            child: Center(child: CircularProgressIndicator()),
+                        loading: () => Card(
+                          child: const Padding(
+                            padding: EdgeInsets.all(AppSpacing.lg),
+                            child: Center(
+                              child: CodieBot(
+                                state: CodieState.inProgress,
+                                size: 56,
+                              ),
+                            ),
                           ),
                         ),
                         error: (err, _) => Card(
                           child: Padding(
-                            padding: const EdgeInsets.all(14.0),
+                            padding: const EdgeInsets.all(AppSpacing.base - 2),
                             child: Row(
                               children: [
-                                const Icon(Icons.warning_amber, color: Colors.orange),
-                                const SizedBox(width: 10),
+                                PhosphorIcon(
+                                  PhosphorIcons.warning(),
+                                  color: AppColors.warning,
+                                ),
+                                const SizedBox(width: AppSpacing.sm + 2),
                                 Expanded(
                                   child: Text(
                                     'Unable to load PR diff: $err',
@@ -709,47 +786,51 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                         ),
                       ),
                 ],
+
+                // ---- Answer card ----
                 if (answerText != null) ...[
-                  const SizedBox(height: 14),
+                  const SizedBox(height: AppSpacing.base - 2),
                   Card(
-                    elevation: 1,
-                    color: Colors.teal.withValues(alpha: 0.08),
+                    color: colorScheme.primaryContainer.withValues(alpha: 0.4),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      side: BorderSide(color: Colors.teal.withValues(alpha: 0.35)),
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                      side: BorderSide(
+                        color: colorScheme.primary.withValues(alpha: 0.35),
+                      ),
                     ),
                     child: Padding(
-                      padding: const EdgeInsets.all(14.0),
+                      padding: const EdgeInsets.all(AppSpacing.base - 2),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Row(
+                              Row(
                                 children: [
-                                  Icon(
-                                    Icons.question_answer_outlined,
-                                    color: Colors.teal,
+                                  PhosphorIcon(
+                                    PhosphorIcons.chatCircle(),
+                                    color: colorScheme.primary,
                                     size: 18,
                                   ),
-                                  SizedBox(width: 8),
+                                  const SizedBox(width: AppSpacing.sm),
                                   Text(
                                     'Answer',
                                     style: TextStyle(
                                       fontSize: 15,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.teal,
+                                      fontWeight: FontWeight.w700,
+                                      color: colorScheme.primary,
                                     ),
                                   ),
                                 ],
                               ),
                               IconButton(
-                                icon: const Icon(Icons.copy_outlined, size: 18),
+                                icon: PhosphorIcon(PhosphorIcons.copy(), size: 18),
                                 tooltip: 'Copy Answer',
                                 onPressed: () async {
-                                  final messenger =
-                                      ScaffoldMessenger.of(context);
+                                  final messenger = ScaffoldMessenger.of(
+                                    context,
+                                  );
                                   await Clipboard.setData(
                                     ClipboardData(text: answerText),
                                   );
@@ -765,7 +846,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                               ),
                             ],
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: AppSpacing.sm),
                           SelectableText(
                             answerText,
                             style: const TextStyle(fontSize: 14, height: 1.4),
@@ -775,19 +856,17 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                     ),
                   ),
                 ],
-                const SizedBox(height: 16),
-                const Text(
-                  'Activity Timeline',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 8),
+
+                // ---- Activity timeline ----
+                const SizedBox(height: AppSpacing.base),
+                Text('Activity Timeline', style: context.cardTitle),
+                const SizedBox(height: AppSpacing.sm),
                 Card(
-                  elevation: 1,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.base,
+                      vertical: AppSpacing.sm,
+                    ),
                     child: ActivityFeed(events: detail.events),
                   ),
                 ),
@@ -795,10 +874,12 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
             ),
           );
         },
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const Center(
+          child: CodieBot(state: CodieState.inProgress, size: 72),
+        ),
         error: (err, _) => Center(
           child: Padding(
-            padding: const EdgeInsets.all(24.0),
+            padding: const EdgeInsets.all(AppSpacing.xl),
             child: ErrorStateCard(
               title: 'Failed to load task',
               message: err.toString(),
@@ -806,6 +887,29 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+// ---- Shared error banner used inside task detail ----
+class _ErrorBanner extends StatelessWidget {
+  final String message;
+
+  const _ErrorBanner({required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.sm + 2),
+      decoration: BoxDecoration(
+        color: AppColors.error.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        border: Border.all(color: AppColors.error.withValues(alpha: 0.3)),
+      ),
+      child: Text(
+        message,
+        style: TextStyle(color: AppColors.error, fontSize: 13),
       ),
     );
   }
@@ -840,14 +944,11 @@ class _ApproveTaskDialogState extends State<_ApproveTaskDialog> {
                     : 'Mark this task as approved and completed?',
               ),
               if (widget.hasPr) ...[
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.md),
                 DropdownButtonFormField<String>(
                   initialValue: _selectedMethod,
                   isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Merge method',
-                    border: OutlineInputBorder(),
-                  ),
+                  decoration: const InputDecoration(labelText: 'Merge method'),
                   items: const [
                     DropdownMenuItem(
                       value: 'squash',
@@ -916,12 +1017,14 @@ class _FollowupBottomSheetState extends State<_FollowupBottomSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
     return Padding(
       padding: EdgeInsets.fromLTRB(
-        16,
-        16,
-        16,
-        MediaQuery.viewInsetsOf(context).bottom + 16,
+        AppSpacing.base,
+        AppSpacing.base,
+        AppSpacing.base,
+        MediaQuery.viewInsetsOf(context).bottom + AppSpacing.base,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -929,28 +1032,30 @@ class _FollowupBottomSheetState extends State<_FollowupBottomSheet> {
         children: [
           const Text(
             'Request Changes (Follow-up)',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 6),
           Text(
             widget.subtitle,
-            style: const TextStyle(color: Colors.grey, fontSize: 13),
+            style: TextStyle(
+              color: colorScheme.onSurface.withValues(alpha: 0.5),
+              fontSize: 13,
+            ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppSpacing.md),
           TextField(
             controller: _controller,
             minLines: 3,
             maxLines: 6,
             autofocus: true,
-            decoration: InputDecoration(
+            decoration: const InputDecoration(
               hintText: 'e.g., Add unit tests for the edge case...',
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppSpacing.md),
           FilledButton.icon(
             onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
-            icon: const Icon(Icons.send),
+            icon: PhosphorIcon(PhosphorIcons.paperPlaneRight()),
             label: const Text('Send Follow-up'),
           ),
         ],

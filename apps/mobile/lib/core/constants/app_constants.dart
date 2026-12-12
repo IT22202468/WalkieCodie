@@ -7,12 +7,12 @@ class AppConstants {
   // Configurable via --dart-define=API_BASE_URL=https://...
   static const String apiBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://localhost:3000',
+    defaultValue: 'https://wc-api.nipunpj.online',
   );
 
   static const String wsBaseUrl = String.fromEnvironment(
     'WS_BASE_URL',
-    defaultValue: 'ws://localhost:3000',
+    defaultValue: 'wss://wc-api.nipunpj.online',
   );
 
   static const String oauthCallbackScheme = 'walkiecodie';

@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/websocket/websocket_service.dart';
+import '../core/widget/home_widget_updater.dart';
 import '../models/deployment_model.dart';
 import '../models/diff_model.dart';
 import '../models/task_event_model.dart';
@@ -24,7 +25,10 @@ final tasksProvider = FutureProvider<List<TaskModel>>((ref) async {
     return const [];
   }
   final client = ref.watch(apiClientProvider);
-  return client.getTasks();
+  final tasks = await client.getTasks();
+  // Update Android home screen widget with latest task summary.
+  HomeWidgetUpdater.update(tasks).ignore();
+  return tasks;
 });
 
 final taskDetailProvider =

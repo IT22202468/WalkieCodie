@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import '../models/task_model.dart';
 
 class TaskStatusChip extends StatelessWidget {
@@ -9,17 +10,41 @@ class TaskStatusChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (label, color, icon) = switch (status) {
-      TaskStatus.queued => ('Queued', Colors.blueGrey, Icons.schedule),
-      TaskStatus.inProgress => ('In Progress', Colors.blueAccent, Icons.autorenew),
+      TaskStatus.queued => (
+          'Queued',
+          Colors.blueGrey,
+          PhosphorIcons.arrowsClockwise(),
+        ),
+      TaskStatus.inProgress => (
+          'In Progress',
+          Colors.blueAccent,
+          PhosphorIcons.arrowsClockwise(),
+        ),
       TaskStatus.awaitingReview => (
           'Awaiting Review',
           Colors.amber[800] ?? Colors.amber,
-          Icons.rate_review_outlined,
+          PhosphorIcons.chatCircle(),
         ),
-      TaskStatus.completed => ('Completed', Colors.green, Icons.check_circle_outline),
-      TaskStatus.failed => ('Failed', Colors.red, Icons.error_outline),
-      TaskStatus.timedOut => ('Timed Out', Colors.deepOrange, Icons.timer_off_outlined),
-      TaskStatus.cancelled => ('Cancelled', Colors.grey, Icons.cancel_outlined),
+      TaskStatus.completed => (
+          'Completed',
+          Colors.green,
+          PhosphorIcons.checkCircle(),
+        ),
+      TaskStatus.failed => (
+          'Failed',
+          Colors.red,
+          PhosphorIcons.warningCircle(),
+        ),
+      TaskStatus.timedOut => (
+          'Timed Out',
+          Colors.deepOrange,
+          PhosphorIcons.warning(),
+        ),
+      TaskStatus.cancelled => (
+          'Cancelled',
+          Colors.grey,
+          PhosphorIcons.xCircle(),
+        ),
     };
 
     return Container(
@@ -32,7 +57,7 @@ class TaskStatusChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 14, color: color),
+          PhosphorIcon(icon, size: 14, color: color),
           const SizedBox(width: 4),
           Text(
             label,

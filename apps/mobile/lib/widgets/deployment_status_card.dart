@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../core/utils/url_validator.dart';
 import '../models/deployment_model.dart';
@@ -27,37 +28,39 @@ class DeploymentStatusCard extends StatelessWidget {
     }
   }
 
-  (Color color, IconData icon, String label) _deploymentVisual(String state) {
+  (Color color, PhosphorIconData icon, String label) _deploymentVisual(
+    String state,
+  ) {
     switch (state) {
       case 'success':
-        return (Colors.green, Icons.check_circle_outline, 'Ready');
+        return (Colors.green, PhosphorIcons.checkCircle(), 'Ready');
       case 'in_progress':
       case 'queued':
       case 'pending':
-        return (Colors.blueAccent, Icons.hourglass_top, 'Building');
+        return (Colors.blueAccent, PhosphorIcons.arrowsClockwise(), 'Building');
       case 'failure':
       case 'error':
-        return (Colors.red, Icons.error_outline, 'Failed');
+        return (Colors.red, PhosphorIcons.warningCircle(), 'Failed');
       case 'inactive':
-        return (Colors.grey, Icons.pause_circle_outline, 'Inactive');
+        return (Colors.grey, PhosphorIcons.xCircle(), 'Inactive');
       default:
-        return (Colors.grey, Icons.help_outline, state);
+        return (Colors.grey, PhosphorIcons.warning(), state);
     }
   }
 
-  (Color color, IconData icon) _checkVisual(CheckRunItemModel check) {
+  (Color color, PhosphorIconData icon) _checkVisual(CheckRunItemModel check) {
     if (check.status != 'completed') {
-      return (Colors.blueAccent, Icons.sync);
+      return (Colors.blueAccent, PhosphorIcons.arrowsClockwise());
     }
     switch (check.conclusion) {
       case 'success':
-        return (Colors.green, Icons.check_circle_outline);
+        return (Colors.green, PhosphorIcons.checkCircle());
       case 'failure':
       case 'timed_out':
       case 'cancelled':
-        return (Colors.red, Icons.cancel_outlined);
+        return (Colors.red, PhosphorIcons.xCircle());
       default:
-        return (Colors.grey, Icons.remove_circle_outline);
+        return (Colors.grey, PhosphorIcons.warning());
     }
   }
 
@@ -73,8 +76,8 @@ class DeploymentStatusCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                const Icon(
-                  Icons.rocket_launch_outlined,
+                PhosphorIcon(
+                  PhosphorIcons.arrowSquareOut(),
                   size: 18,
                   color: Colors.blueAccent,
                 ),
@@ -90,7 +93,10 @@ class DeploymentStatusCard extends StatelessWidget {
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.refresh, size: 18),
+                  icon: PhosphorIcon(
+                    PhosphorIcons.arrowsClockwise(),
+                    size: 18,
+                  ),
                   tooltip: 'Reload Deployments',
                   onPressed: onRefresh,
                 ),
@@ -127,7 +133,7 @@ class DeploymentStatusCard extends StatelessWidget {
                           children: [
                             Row(
                               children: [
-                                Icon(icon, size: 16, color: color),
+                                PhosphorIcon(icon, size: 16, color: color),
                                 const SizedBox(width: 6),
                                 Expanded(
                                   child: Text(
@@ -165,14 +171,20 @@ class DeploymentStatusCard extends StatelessWidget {
                                     FilledButton.tonalIcon(
                                       onPressed: () =>
                                           _openExternalUrl(context, dep.previewUrl!),
-                                      icon: const Icon(Icons.open_in_new, size: 16),
+                                      icon: PhosphorIcon(
+                                        PhosphorIcons.arrowSquareOut(),
+                                        size: 16,
+                                      ),
                                       label: const Text('Open Preview'),
                                     ),
                                   if (dep.logUrl != null)
                                     OutlinedButton.icon(
                                       onPressed: () =>
                                           _openExternalUrl(context, dep.logUrl!),
-                                      icon: const Icon(Icons.receipt_long, size: 16),
+                                      icon: PhosphorIcon(
+                                        PhosphorIcons.terminal(),
+                                        size: 16,
+                                      ),
                                       label: const Text('Deploy Logs'),
                                     ),
                                 ],
@@ -199,7 +211,7 @@ class DeploymentStatusCard extends StatelessWidget {
                         children: view.checks.map((chk) {
                           final (color, icon) = _checkVisual(chk);
                           return ActionChip(
-                            avatar: Icon(icon, size: 15, color: color),
+                            avatar: PhosphorIcon(icon, size: 15, color: color),
                             visualDensity: VisualDensity.compact,
                             label: Text(
                               chk.name,
@@ -221,7 +233,11 @@ class DeploymentStatusCard extends StatelessWidget {
               ),
               error: (err, _) => Row(
                 children: [
-                  const Icon(Icons.warning_amber, color: Colors.orange, size: 18),
+                  PhosphorIcon(
+                    PhosphorIcons.warning(),
+                    color: Colors.orange,
+                    size: 18,
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(

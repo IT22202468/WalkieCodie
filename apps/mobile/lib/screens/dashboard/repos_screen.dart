@@ -2,11 +2,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/ui/app_messenger.dart';
 import '../../models/github_repo_model.dart';
 import '../../providers/api_provider.dart';
 import '../../providers/repos_provider.dart';
+import '../../widgets/codie_bot.dart';
 import '../../widgets/state_views.dart';
 
 class ReposScreen extends ConsumerStatefulWidget {
@@ -95,7 +98,7 @@ class _ReposScreenState extends ConsumerState<ReposScreen> {
               Navigator.of(dialogContext).pop();
               await launchUrl(uri, mode: LaunchMode.externalApplication);
             },
-            icon: const Icon(Icons.open_in_new, size: 16),
+            icon: PhosphorIcon(PhosphorIcons.arrowSquareOut(), size: 16),
             label: const Text('GitHub Settings'),
           ),
         ],
@@ -106,18 +109,19 @@ class _ReposScreenState extends ConsumerState<ReposScreen> {
   @override
   Widget build(BuildContext context) {
     final reposAsync = ref.watch(githubReposProvider);
+    final colorScheme = Theme.of(context).colorScheme;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Select Repository', overflow: TextOverflow.ellipsis),
         actions: [
           IconButton(
-            icon: const Icon(Icons.help_outline),
+            icon: PhosphorIcon(PhosphorIcons.question()),
             tooltip: 'Organization Repos Help',
             onPressed: _showOrgHelpDialog,
           ),
           IconButton(
-            icon: const Icon(Icons.refresh),
+            icon: PhosphorIcon(PhosphorIcons.arrowsClockwise()),
             tooltip: 'Refresh Repositories',
             onPressed: () => ref.invalidate(githubReposProvider),
           ),
@@ -126,25 +130,29 @@ class _ReposScreenState extends ConsumerState<ReposScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.base,
+              AppSpacing.md,
+              AppSpacing.base,
+              AppSpacing.sm,
+            ),
             child: TextField(
               controller: _searchController,
               onChanged: _onSearchChanged,
               decoration: InputDecoration(
                 hintText: 'Search GitHub repositories...',
-                prefixIcon: const Icon(Icons.search),
+                prefixIcon: PhosphorIcon(PhosphorIcons.magnifyingGlass()),
                 suffixIcon: _searchController.text.isNotEmpty
                     ? IconButton(
-                        icon: const Icon(Icons.clear),
+                        icon: PhosphorIcon(PhosphorIcons.x()),
                         onPressed: () {
                           _searchController.clear();
-                          ref.read(repoSearchQueryProvider.notifier).setQuery('');
+                          ref
+                              .read(repoSearchQueryProvider.notifier)
+                              .setQuery('');
                         },
                       )
                     : null,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
               ),
             ),
           ),
@@ -152,13 +160,14 @@ class _ReposScreenState extends ConsumerState<ReposScreen> {
             child: reposAsync.when(
               data: (repos) {
                 if (repos.isEmpty) {
-                  return const Center(
+                  return Center(
                     child: Padding(
-                      padding: EdgeInsets.all(24.0),
+                      padding: const EdgeInsets.all(AppSpacing.xl),
                       child: EmptyStateView(
-                        icon: Icons.folder_off_outlined,
+                        icon: PhosphorIcons.folderMinus(),
                         title: 'No matching repositories',
-                        subtitle: 'Try clearing your search or refreshing your GitHub repository list.',
+                        subtitle:
+                            'Try clearing your search or refreshing your GitHub repository list.',
                       ),
                     ),
                   );
@@ -176,11 +185,15 @@ class _ReposScreenState extends ConsumerState<ReposScreen> {
                       return ListTile(
                         leading: CircleAvatar(
                           backgroundColor: repo.isPrivate
-                              ? Colors.amber.withValues(alpha: 0.15)
-                              : Colors.blue.withValues(alpha: 0.15),
-                          child: Icon(
-                            repo.isPrivate ? Icons.lock_outline : Icons.public,
-                            color: repo.isPrivate ? Colors.amber[800] : Colors.blueAccent,
+                              ? AppColors.warning.withValues(alpha: 0.15)
+                              : colorScheme.primaryContainer,
+                          child: PhosphorIcon(
+                            repo.isPrivate
+                                ? PhosphorIcons.lock()
+                                : PhosphorIcons.globe(),
+                            color: repo.isPrivate
+                                ? AppColors.warning
+                                : colorScheme.primary,
                             size: 20,
                           ),
                         ),
@@ -191,7 +204,8 @@ class _ReposScreenState extends ConsumerState<ReposScreen> {
                         subtitle: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            if (repo.description != null && repo.description!.isNotEmpty)
+                            if (repo.description != null &&
+                                repo.description!.isNotEmpty)
                               Text(
                                 repo.description!,
                                 maxLines: 1,
@@ -200,10 +214,12 @@ class _ReposScreenState extends ConsumerState<ReposScreen> {
                             const SizedBox(height: 4),
                             Row(
                               children: [
-                                Icon(
-                                  Icons.call_split,
+                                PhosphorIcon(
+                                  PhosphorIcons.gitBranch(),
                                   size: 14,
-                                  color: Colors.grey[600],
+                                  color: colorScheme.onSurface.withValues(
+                                    alpha: 0.45,
+                                  ),
                                 ),
                                 const SizedBox(width: 4),
                                 Expanded(
@@ -212,7 +228,9 @@ class _ReposScreenState extends ConsumerState<ReposScreen> {
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       fontSize: 12,
-                                      color: Colors.grey[600],
+                                      color: colorScheme.onSurface.withValues(
+                                        alpha: 0.45,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -220,17 +238,19 @@ class _ReposScreenState extends ConsumerState<ReposScreen> {
                             ),
                           ],
                         ),
-                        trailing: const Icon(Icons.chevron_right),
+                        trailing: PhosphorIcon(PhosphorIcons.caretRight()),
                         onTap: () => _openBranchPicker(repo),
                       );
                     },
                   ),
                 );
               },
-              loading: () => const Center(child: CircularProgressIndicator()),
+              loading: () => const Center(
+                child: CodieBot(state: CodieState.queued, size: 72),
+              ),
               error: (err, _) => Center(
                 child: Padding(
-                  padding: const EdgeInsets.all(24.0),
+                  padding: const EdgeInsets.all(AppSpacing.xl),
                   child: ErrorStateCard(
                     title: 'Could not load repositories',
                     message: err.toString(),
@@ -268,25 +288,29 @@ class _BranchPickerSheetState extends ConsumerState<_BranchPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
     return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.all(16.0),
+        padding: const EdgeInsets.all(AppSpacing.base),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               'Choose Base Branch',
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
+              style: Theme.of(
+                context,
+              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 4),
             Text(
               widget.repo.fullName,
-              style: const TextStyle(color: Colors.grey),
+              style: TextStyle(
+                color: colorScheme.onSurface.withValues(alpha: 0.5),
+              ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: AppSpacing.md),
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 320),
               child: FutureBuilder<List<GitHubBranchModel>>(
@@ -295,23 +319,27 @@ class _BranchPickerSheetState extends ConsumerState<_BranchPickerSheet> {
                   if (snapshot.connectionState == ConnectionState.waiting) {
                     return const SizedBox(
                       height: 120,
-                      child: Center(child: CircularProgressIndicator()),
+                      child: Center(
+                        child: CodieBot(state: CodieState.queued, size: 56),
+                      ),
                     );
                   }
                   if (snapshot.hasError) {
                     return ListTile(
-                      leading: const Icon(Icons.call_split),
+                      leading: PhosphorIcon(PhosphorIcons.gitBranch()),
                       title: Text(widget.repo.defaultBranch),
                       subtitle: const Text('Use default branch'),
-                      onTap: () => Navigator.of(context).pop(widget.repo.defaultBranch),
+                      onTap: () =>
+                          Navigator.of(context).pop(widget.repo.defaultBranch),
                     );
                   }
                   final branches = snapshot.data ?? const [];
                   if (branches.isEmpty) {
                     return ListTile(
-                      leading: const Icon(Icons.call_split),
+                      leading: PhosphorIcon(PhosphorIcons.gitBranch()),
                       title: Text(widget.repo.defaultBranch),
-                      onTap: () => Navigator.of(context).pop(widget.repo.defaultBranch),
+                      onTap: () =>
+                          Navigator.of(context).pop(widget.repo.defaultBranch),
                     );
                   }
                   return ListView.builder(
@@ -319,15 +347,26 @@ class _BranchPickerSheetState extends ConsumerState<_BranchPickerSheet> {
                     itemCount: branches.length,
                     itemBuilder: (context, index) {
                       final branch = branches[index];
-                      final isDefault = branch.name == widget.repo.defaultBranch;
+                      final isDefault =
+                          branch.name == widget.repo.defaultBranch;
                       return ListTile(
-                        leading: const Icon(Icons.call_split),
+                        leading: PhosphorIcon(
+                          PhosphorIcons.gitBranch(),
+                          color: isDefault ? colorScheme.primary : null,
+                        ),
                         title: Text(branch.name),
                         trailing: isDefault
-                            ? const Chip(label: Text('default'))
+                            ? Chip(
+                                label: const Text('default'),
+                                side: BorderSide.none,
+                                backgroundColor: colorScheme.primaryContainer,
+                              )
                             : (branch.isProtected
-                                ? const Icon(Icons.shield_outlined, size: 18)
-                                : null),
+                                  ? PhosphorIcon(
+                                      PhosphorIcons.shield(),
+                                      size: 18,
+                                    )
+                                  : null),
                         onTap: () => Navigator.of(context).pop(branch.name),
                       );
                     },
